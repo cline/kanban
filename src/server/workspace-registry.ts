@@ -27,7 +27,9 @@ export interface CreateWorkspaceRegistryDependencies {
 	loadGlobalRuntimeConfig: () => Promise<RuntimeConfigState>;
 	loadRuntimeConfig: (cwd: string) => Promise<RuntimeConfigState>;
 	hasGitRepository: (path: string) => boolean;
+	/** Resolves false only when the path is missing; rejects when the path could not be checked. */
 	pathIsDirectory: (path: string) => Promise<boolean>;
+	warn?: (message: string) => void;
 	onTerminalManagerReady?: (workspaceId: string, manager: TerminalSessionManager) => void;
 }
 
@@ -363,7 +365,18 @@ export async function createWorkspaceRegistry(deps: CreateWorkspaceRegistryDepen
 
 		for (const project of allProjects) {
 			let removalMessage: string | null = null;
-			if (!(await deps.pathIsDirectory(project.repoPath))) {
+			let isDirectory: boolean;
+			try {
+				isDirectory = await deps.pathIsDirectory(project.repoPath);
+			} catch (error) {
+				// The path exists but could not be checked (for example EPERM or EAGAIN). Removing the
+				// project here would delete its board, so keep it and let a later check decide.
+				const message = error instanceof Error ? error.message : String(error);
+				deps.warn?.(`Could not check project path, keeping project: ${project.repoPath} (${message})`);
+				existingProjects.push(project);
+				continue;
+			}
+			if (!isDirectory) {
 				removalMessage = `Project no longer exists on disk and was removed: ${project.repoPath}`;
 			} else if (!deps.hasGitRepository(project.repoPath)) {
 				removalMessage = `Project is not a git repository and was removed: ${project.repoPath}`;

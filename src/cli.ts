@@ -227,12 +227,26 @@ async function assertPathIsDirectory(path: string): Promise<void> {
 	}
 }
 
+function isMissingPathError(error: unknown): boolean {
+	if (typeof error !== "object" || error === null || !("code" in error)) {
+		return false;
+	}
+	const code = (error as { code?: unknown }).code;
+	return code === "ENOENT" || code === "ENOTDIR";
+}
+
+// Resolves false only when the path is definitely gone or is not a directory. Any other stat
+// failure (EPERM from macOS privacy controls, EAGAIN under load, EIO) is rethrown so callers
+// can tell "missing" apart from "could not check".
 async function pathIsDirectory(path: string): Promise<boolean> {
 	try {
 		const info = await stat(path);
 		return info.isDirectory();
-	} catch {
-		return false;
+	} catch (error) {
+		if (isMissingPathError(error)) {
+			return false;
+		}
+		throw error;
 	}
 }
 
@@ -413,6 +427,9 @@ async function startServer(): Promise<{
 		loadRuntimeConfig,
 		hasGitRepository,
 		pathIsDirectory,
+		warn: (message) => {
+			console.warn(`[kanban] ${message}`);
+		},
 		onTerminalManagerReady: (workspaceId, manager) => {
 			runtimeStateHub?.trackTerminalManager(workspaceId, manager);
 		},
