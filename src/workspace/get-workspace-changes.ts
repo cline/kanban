@@ -166,9 +166,17 @@ function pruneWorkspaceChangesCache(): void {
 	}
 }
 
+// Files larger than this, or with NUL bytes, are listed without their content. The diff view
+// cannot render them, and sending them to the browser stalls it (a 25 MB model file froze the tab).
+const DIFF_TEXT_MAX_LENGTH = 1024 * 1024;
+
+function toDiffText(text: string): string | null {
+	return text.length > DIFF_TEXT_MAX_LENGTH || text.includes("\0") ? null : text;
+}
+
 async function readHeadFile(repoRoot: string, path: string): Promise<string | null> {
 	try {
-		return await getGitStdout(["show", `HEAD:${path}`], repoRoot);
+		return toDiffText(await getGitStdout(["show", `HEAD:${path}`], repoRoot));
 	} catch {
 		return null;
 	}
@@ -176,7 +184,7 @@ async function readHeadFile(repoRoot: string, path: string): Promise<string | nu
 
 async function readFileAtRef(repoRoot: string, ref: string, path: string): Promise<string | null> {
 	try {
-		return await getGitStdout(["show", `${ref}:${path}`], repoRoot);
+		return toDiffText(await getGitStdout(["show", `${ref}:${path}`], repoRoot));
 	} catch {
 		return null;
 	}
@@ -184,7 +192,12 @@ async function readFileAtRef(repoRoot: string, ref: string, path: string): Promi
 
 async function readWorkingTreeFile(repoRoot: string, path: string): Promise<string | null> {
 	try {
-		return await readFile(join(repoRoot, path), "utf8");
+		const fullPath = join(repoRoot, path);
+		// Check the size first so a large file is never read into memory.
+		if ((await stat(fullPath)).size > DIFF_TEXT_MAX_LENGTH) {
+			return null;
+		}
+		return toDiffText(await readFile(fullPath, "utf8"));
 	} catch {
 		return null;
 	}
