@@ -299,9 +299,11 @@ describe("CardDetailView", () => {
 			lastTurnButton.click();
 		});
 
-		const lastCall = mockUseRuntimeWorkspaceChanges.mock.calls.at(-1);
-		expect(lastCall?.[3]).toBe("last_turn");
-		expect(lastCall?.[7]).toBe(true);
+		const lastOptions = mockUseRuntimeWorkspaceChanges.mock.calls.at(-1)?.[0] as
+			| { mode?: string; clearOnViewTransition?: boolean }
+			| undefined;
+		expect(lastOptions?.mode).toBe("last_turn");
+		expect(lastOptions?.clearOnViewTransition).toBe(true);
 	});
 
 	it("keeps the active diff mode visually highlighted", async () => {
@@ -775,5 +777,99 @@ describe("CardDetailView", () => {
 		});
 
 		expect(requireDetailDiffFileTreePanel(container).style.flex).toBe("0 0 18%");
+	});
+
+	it("hides the changes pane and stops loading workspace changes", async () => {
+		await act(async () => {
+			root.render(
+				<CardDetailView
+					selection={createSelection()}
+					currentProjectId="workspace-1"
+					sessionSummary={null}
+					taskSessions={{}}
+					onSessionSummary={() => {}}
+					onCardSelect={() => {}}
+					onTaskDragEnd={() => {}}
+					onMoveToTrash={() => {}}
+					bottomTerminalOpen={false}
+					bottomTerminalTaskId={null}
+					bottomTerminalSummary={null}
+					onBottomTerminalClose={() => {}}
+				/>,
+			);
+		});
+
+		const getLastEnabled = (): boolean | undefined => {
+			const options = mockUseRuntimeWorkspaceChanges.mock.calls.at(-1)?.[0] as
+				| { enabled?: boolean }
+				| undefined;
+			return options?.enabled;
+		};
+
+		expect(getLastEnabled()).toBe(true);
+		expect(container.querySelector('[data-testid="diff-viewer-panel"]')).not.toBeNull();
+
+		const hideButton = container.querySelector('button[aria-label="Hide changes pane"]');
+		expect(hideButton).toBeInstanceOf(HTMLButtonElement);
+		if (!(hideButton instanceof HTMLButtonElement)) {
+			throw new Error("Expected a hide changes button.");
+		}
+
+		await act(async () => {
+			hideButton.click();
+		});
+
+		expect(getLastEnabled()).toBe(false);
+		expect(container.querySelector('[data-testid="diff-viewer-panel"]')).toBeNull();
+		expect(container.querySelector('button[aria-label="Show changes pane"]')).toBeInstanceOf(
+			HTMLButtonElement,
+		);
+	});
+
+	it("restores the changes pane from the collapsed rail", async () => {
+		window.localStorage.setItem(LocalStorageKey.DetailChangesPaneHidden, "true");
+
+		await act(async () => {
+			root.render(
+				<CardDetailView
+					selection={createSelection()}
+					currentProjectId="workspace-1"
+					sessionSummary={null}
+					taskSessions={{}}
+					onSessionSummary={() => {}}
+					onCardSelect={() => {}}
+					onTaskDragEnd={() => {}}
+					onMoveToTrash={() => {}}
+					bottomTerminalOpen={false}
+					bottomTerminalTaskId={null}
+					bottomTerminalSummary={null}
+					onBottomTerminalClose={() => {}}
+				/>,
+			);
+		});
+
+		const getLastEnabled = (): boolean | undefined => {
+			const options = mockUseRuntimeWorkspaceChanges.mock.calls.at(-1)?.[0] as
+				| { enabled?: boolean }
+				| undefined;
+			return options?.enabled;
+		};
+
+		expect(getLastEnabled()).toBe(false);
+		expect(container.querySelector('button[aria-label="Show changes pane"]')).toBeInstanceOf(
+			HTMLButtonElement,
+		);
+
+		const showButton = container.querySelector('button[aria-label="Show changes pane"]');
+		if (!(showButton instanceof HTMLButtonElement)) {
+			throw new Error("Expected a show changes button.");
+		}
+
+		await act(async () => {
+			showButton.click();
+		});
+
+		expect(getLastEnabled()).toBe(true);
+		expect(container.querySelector('[data-testid="diff-viewer-panel"]')).not.toBeNull();
 	});
 });

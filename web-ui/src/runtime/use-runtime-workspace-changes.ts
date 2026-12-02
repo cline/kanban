@@ -11,21 +11,35 @@ export interface UseRuntimeWorkspaceChangesResult {
 	refresh: () => Promise<void>;
 }
 
-export function useRuntimeWorkspaceChanges(
-	taskId: string | null,
-	workspaceId: string | null,
-	baseRef: string | null,
-	mode: RuntimeWorkspaceChangesMode = "working_copy",
+export interface UseRuntimeWorkspaceChangesOptions {
+	taskId: string | null;
+	workspaceId: string | null;
+	baseRef: string | null;
+	mode?: RuntimeWorkspaceChangesMode;
+	stateVersion?: number;
+	pollIntervalMs?: number | null;
+	viewKey?: string | null;
+	clearOnViewTransition?: boolean;
+	enabled?: boolean;
+}
+
+export function useRuntimeWorkspaceChanges({
+	taskId,
+	workspaceId,
+	baseRef,
+	mode = "working_copy",
 	stateVersion = 0,
-	pollIntervalMs: number | null = null,
-	viewKey: string | null = null,
+	pollIntervalMs = null,
+	viewKey = null,
 	clearOnViewTransition = true,
-): UseRuntimeWorkspaceChangesResult {
+	enabled = true,
+}: UseRuntimeWorkspaceChangesOptions): UseRuntimeWorkspaceChangesResult {
 	const hasWorkspaceScope = taskId !== null && workspaceId !== null && baseRef !== null;
+	const shouldQuery = hasWorkspaceScope && enabled;
 	const normalizedViewKey = viewKey ?? "__default__";
 	const requestKey = `${workspaceId ?? "__none__"}:${taskId ?? "__none__"}:${baseRef ?? "__none__"}:${mode}:${normalizedViewKey}`;
 	const previousRequestKeyRef = useRef(requestKey);
-	const isRequestTransitioning = hasWorkspaceScope && previousRequestKeyRef.current !== requestKey;
+	const isRequestTransitioning = shouldQuery && previousRequestKeyRef.current !== requestKey;
 	const queryFn = useCallback(async () => {
 		if (!taskId || !workspaceId || !baseRef) {
 			throw new Error("Missing workspace scope.");
@@ -39,16 +53,16 @@ export function useRuntimeWorkspaceChanges(
 		});
 	}, [baseRef, mode, normalizedViewKey, taskId, workspaceId]);
 	const changesQuery = useTrpcQuery<RuntimeWorkspaceChangesResponse>({
-		enabled: hasWorkspaceScope,
+		enabled: shouldQuery,
 		queryFn,
 	});
 
 	const refresh = useCallback(async () => {
-		if (!hasWorkspaceScope) {
+		if (!shouldQuery) {
 			return;
 		}
 		await changesQuery.refetch();
-	}, [changesQuery.refetch, hasWorkspaceScope]);
+	}, [changesQuery.refetch, shouldQuery]);
 	const previousStateVersionRef = useRef(stateVersion);
 
 	useEffect(() => {
@@ -67,15 +81,19 @@ export function useRuntimeWorkspaceChanges(
 			previousStateVersionRef.current = stateVersion;
 			return;
 		}
+		if (!shouldQuery) {
+			previousStateVersionRef.current = stateVersion;
+			return;
+		}
 		if (previousStateVersionRef.current === stateVersion) {
 			return;
 		}
 		previousStateVersionRef.current = stateVersion;
 		void changesQuery.refetch();
-	}, [changesQuery.refetch, hasWorkspaceScope, requestKey, stateVersion]);
+	}, [changesQuery.refetch, hasWorkspaceScope, requestKey, shouldQuery, stateVersion]);
 
 	useEffect(() => {
-		if (!hasWorkspaceScope || pollIntervalMs == null) {
+		if (!shouldQuery || pollIntervalMs == null) {
 			return;
 		}
 		const interval = window.setInterval(() => {
@@ -84,7 +102,7 @@ export function useRuntimeWorkspaceChanges(
 		return () => {
 			window.clearInterval(interval);
 		};
-	}, [changesQuery.refetch, hasWorkspaceScope, pollIntervalMs]);
+	}, [changesQuery.refetch, pollIntervalMs, shouldQuery]);
 
 	if (!taskId) {
 		return {

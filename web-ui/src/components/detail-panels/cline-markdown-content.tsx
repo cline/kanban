@@ -1,5 +1,5 @@
 import Prism from "prismjs";
-import type { ReactElement, ReactNode } from "react";
+import { memo, type ReactElement, type ReactNode } from "react";
 import "prismjs/components/prism-bash";
 import "prismjs/components/prism-c";
 import "prismjs/components/prism-clike";
@@ -146,7 +146,11 @@ const markdownComponents: Components = {
 	},
 };
 
-export function ClineMarkdownContent({ content }: { content: string }): ReactElement {
+export const ClineMarkdownContent = memo(function ClineMarkdownContent({
+	content,
+}: {
+	content: string;
+}): ReactElement {
 	if (!content.trim()) {
 		return <span className="text-text-secondary" />;
 	}
@@ -157,4 +161,4 @@ export function ClineMarkdownContent({ content }: { content: string }): ReactEle
 			</ReactMarkdown>
 		</div>
 	);
-}
+});

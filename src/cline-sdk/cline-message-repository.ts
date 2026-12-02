@@ -17,6 +17,12 @@ import {
 } from "./cline-session-state";
 import type { ClineSdkPersistedMessage } from "./sdk-runtime-boundary";
 
+// Keep memory bounded for now. Older messages remain in the SDK session
+// artifacts and are reloaded on demand; a future per-project auto-memory layer
+// should capture anything discarded here.
+const MAX_HYDRATED_TASK_MESSAGES = 8;
+const MAX_RETAINED_ENTRY_MESSAGES = 400;
+
 export interface ClineMessageRepository {
 	onSummary(listener: (summary: RuntimeTaskSessionSummary) => void): () => void;
 	onMessage(listener: (taskId: string, message: ClineTaskMessage) => void): () => void;
@@ -96,7 +102,7 @@ export class InMemoryClineMessageRepository implements ClineMessageRepository {
 		if (liveEntry) {
 			return liveEntry.messages.map((message) => cloneMessage(message));
 		}
-		const cachedMessages = this.hydratedMessagesByTaskId.get(taskId);
+		const cachedMessages = this.getCachedHydratedMessages(taskId);
 		if (cachedMessages) {
 			return cachedMessages.map((message) => cloneMessage(message));
 		}
@@ -105,14 +111,41 @@ export class InMemoryClineMessageRepository implements ClineMessageRepository {
 			return [];
 		}
 		const hydratedMessages = hydratePersistedSessionMessages(taskId, persistedSession.messages);
-		this.hydratedMessagesByTaskId.set(taskId, hydratedMessages);
+		this.setCachedHydratedMessages(taskId, hydratedMessages);
 		return hydratedMessages.map((message) => cloneMessage(message));
 	}
 
 	emitSummary(summary: RuntimeTaskSessionSummary): void {
+		const entry = this.entries.get(summary.taskId);
+		if (entry && summary.state !== "running" && entry.messages.length > MAX_RETAINED_ENTRY_MESSAGES) {
+			entry.messages.splice(0, entry.messages.length - MAX_RETAINED_ENTRY_MESSAGES);
+		}
 		const snapshot = cloneSummary(summary);
 		for (const listener of this.summaryListeners) {
 			listener(snapshot);
+		}
+	}
+
+	private getCachedHydratedMessages(taskId: string): ClineTaskMessage[] | null {
+		const cachedMessages = this.hydratedMessagesByTaskId.get(taskId);
+		if (!cachedMessages) {
+			return null;
+		}
+		// Move the entry to the most-recently-used position.
+		this.hydratedMessagesByTaskId.delete(taskId);
+		this.hydratedMessagesByTaskId.set(taskId, cachedMessages);
+		return cachedMessages;
+	}
+
+	private setCachedHydratedMessages(taskId: string, messages: ClineTaskMessage[]): void {
+		this.hydratedMessagesByTaskId.delete(taskId);
+		this.hydratedMessagesByTaskId.set(taskId, messages);
+		while (this.hydratedMessagesByTaskId.size > MAX_HYDRATED_TASK_MESSAGES) {
+			const oldestTaskId = this.hydratedMessagesByTaskId.keys().next().value;
+			if (oldestTaskId === undefined) {
+				break;
+			}
+			this.hydratedMessagesByTaskId.delete(oldestTaskId);
 		}
 	}
 

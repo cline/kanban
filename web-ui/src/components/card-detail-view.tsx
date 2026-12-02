@@ -1,14 +1,14 @@
 import type { DropResult } from "@hello-pangea/dnd";
-import { Files, GitCompareArrows, Maximize2, MessageSquare, Minimize2, X } from "lucide-react";
-import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
+import { Files, GitCompareArrows, MessageSquare } from "lucide-react";
+import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 import { AgentTerminalPanel } from "@/components/detail-panels/agent-terminal-panel";
+import { CHANGES_PANE_RAIL_WIDTH, ChangesPane } from "@/components/detail-panels/changes-pane";
 import { ClineAgentChatPanel, type ClineAgentChatPanelHandle } from "@/components/detail-panels/cline-agent-chat-panel";
 import { ColumnContextPanel } from "@/components/detail-panels/column-context-panel";
-import { type DiffLineComment, DiffViewerPanel } from "@/components/detail-panels/diff-viewer-panel";
+import type { DiffLineComment } from "@/components/detail-panels/diff-viewer-panel";
 import { FileTreePanel } from "@/components/detail-panels/file-tree-panel";
-import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import type { ClineChatActionResult } from "@/hooks/use-cline-chat-runtime-actions";
 import type { ClineChatMessage } from "@/hooks/use-cline-chat-session";
@@ -16,6 +16,7 @@ import { useIsMobile } from "@/hooks/use-is-mobile";
 import { ResizableBottomPane } from "@/resize/resizable-bottom-pane";
 import { ResizeHandle } from "@/resize/resize-handle";
 import { useCardDetailLayout } from "@/resize/use-card-detail-layout";
+import { useRatioResizeHandler } from "@/resize/use-ratio-resize-handler";
 import { useResizeDrag } from "@/resize/use-resize-drag";
 import { isNativeClineAgentSelected } from "@/runtime/native-agent";
 import type {
@@ -27,6 +28,7 @@ import type {
 	RuntimeWorkspaceChangesMode,
 } from "@/runtime/types";
 import { useRuntimeWorkspaceChanges } from "@/runtime/use-runtime-workspace-changes";
+import { useTaskChatStream } from "@/stores/chat-message-store";
 import { useTaskWorkspaceStateVersionValue } from "@/stores/workspace-metadata-store";
 import { useTerminalThemeColors } from "@/terminal/theme-colors";
 import { type BoardCard, type CardSelection, getTaskAutoReviewCancelButtonLabel } from "@/types";
@@ -35,7 +37,6 @@ import { useWindowEvent } from "@/utils/react-use";
 // We still poll the open detail diff because line content can change without changing
 // the overall file or line counts that drive the shared workspace metadata stream.
 const DETAIL_DIFF_POLL_INTERVAL_MS = 1_000;
-const DIFF_MODE_ACTIVE_BACKGROUND = "color-mix(in srgb, var(--color-surface-3) 80%, var(--color-text-primary))";
 
 function isTypingTarget(target: EventTarget | null): boolean {
 	if (!(target instanceof HTMLElement)) {
@@ -46,73 +47,6 @@ function isTypingTarget(target: EventTarget | null): boolean {
 
 function isEventInsideDialog(target: EventTarget | null): boolean {
 	return target instanceof Element && target.closest("[role='dialog']") !== null;
-}
-
-/** Shared factory for the three horizontal resize-drag handlers in the detail view. */
-function useResizeHandler(
-	containerRef: React.RefObject<HTMLDivElement | null>,
-	ratio: number,
-	setRatio: (r: number) => void,
-	startDrag: ReturnType<typeof useResizeDrag>["startDrag"],
-	invert = false,
-): (event: ReactMouseEvent<HTMLDivElement>) => void {
-	return useCallback(
-		(event: ReactMouseEvent<HTMLDivElement>) => {
-			const container = containerRef.current;
-			if (!container) {
-				return;
-			}
-			const containerWidth = Math.max(container.offsetWidth, 1);
-			const startX = event.clientX;
-			const sign = invert ? -1 : 1;
-			const applyDelta = (pointerX: number) => {
-				setRatio(ratio + sign * ((pointerX - startX) / containerWidth));
-			};
-			startDrag(event, { axis: "x", cursor: "ew-resize", onMove: applyDelta, onEnd: applyDelta });
-		},
-		[containerRef, ratio, setRatio, startDrag, invert],
-	);
-}
-
-function SkeletonLine({ width, mb }: { width: string; mb?: boolean }): React.ReactElement {
-	return <div className={cn("kb-skeleton h-[13px] rounded-sm", mb && "mb-[7px]")} style={{ width }} />;
-}
-
-function SkeletonFileRow({ width }: { width: string }): React.ReactElement {
-	return (
-		<div className="mb-0.5 flex items-center gap-2 px-2 py-1.5">
-			<div className="kb-skeleton h-3 w-3 rounded-sm" />
-			<div className="kb-skeleton h-[13px] rounded-sm" style={{ width }} />
-		</div>
-	);
-}
-
-function WorkspaceChangesLoadingPanel({ panelFlex }: { panelFlex: string }): React.ReactElement {
-	return (
-		<div className="flex min-h-0 min-w-0 bg-surface-0" style={{ flex: "1.6 1 0" }}>
-			<div className="flex flex-1 flex-col border-r border-divider">
-				<div className="px-2.5 pt-2.5 pb-1.5">
-					<div className="mb-2.5 flex items-center gap-2">
-						<div className="kb-skeleton h-3.5 rounded-sm" style={{ width: "62%" }} />
-						<div className="kb-skeleton h-4 w-[42px] rounded-full" />
-					</div>
-					<SkeletonLine width="92%" mb />
-					<SkeletonLine width="84%" mb />
-					<SkeletonLine width="95%" mb />
-					<SkeletonLine width="79%" mb />
-					<SkeletonLine width="88%" mb />
-					<SkeletonLine width="76%" />
-				</div>
-				<div className="flex-1" />
-			</div>
-			<div className="flex flex-col px-2 py-2.5" style={{ flex: panelFlex }}>
-				<SkeletonFileRow width="61%" />
-				<SkeletonFileRow width="70%" />
-				<SkeletonFileRow width="53%" />
-				<div className="flex-1" />
-			</div>
-		</div>
-	);
 }
 
 function BottomTerminalSection({
@@ -181,19 +115,6 @@ function BottomTerminalSection({
 	);
 }
 
-function WorkspaceChangesEmptyPanel({ title }: { title: string }): React.ReactElement {
-	return (
-		<div className="flex min-h-0 min-w-0 bg-surface-0" style={{ flex: "1.6 1 0" }}>
-			<div className="kb-empty-state-center flex-1">
-				<div className="flex flex-col items-center justify-center gap-3 py-12 text-text-tertiary">
-					<GitCompareArrows size={40} />
-					<h3 className="font-semibold text-text-secondary">{title}</h3>
-				</div>
-			</div>
-		</div>
-	);
-}
-
 type MobileTab = "chat" | "diff" | "files";
 
 const MOBILE_TABS: { id: MobileTab; label: string; icon: React.ReactElement }[] = [
@@ -205,11 +126,15 @@ const MOBILE_TABS: { id: MobileTab; label: string; icon: React.ReactElement }[] 
 function MobileDetailTabBar({
 	activeTab,
 	onTabChange,
+	showChanges,
+	onShowChanges,
 }: {
 	activeTab: MobileTab;
 	onTabChange: (tab: MobileTab) => void;
+	showChanges: boolean;
+	onShowChanges: () => void;
 }): React.ReactElement {
-	const tabs = MOBILE_TABS;
+	const tabs = showChanges ? MOBILE_TABS : MOBILE_TABS.filter((tab) => tab.id === "chat");
 	return (
 		<div className="flex items-center border-b border-border" style={{ minHeight: 36 }}>
 			{tabs.map((tab) => (
@@ -227,82 +152,16 @@ function MobileDetailTabBar({
 					{activeTab === tab.id ? <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-accent" /> : null}
 				</button>
 			))}
-		</div>
-	);
-}
-
-function DiffModeButton({
-	active,
-	onClick,
-	children,
-}: {
-	active: boolean;
-	onClick: () => void;
-	children: React.ReactNode;
-}): React.ReactElement {
-	return (
-		<Button
-			variant="ghost"
-			size="sm"
-			onClick={onClick}
-			aria-pressed={active}
-			className="h-5 rounded-sm text-xs"
-			style={
-				active
-					? {
-							backgroundColor: DIFF_MODE_ACTIVE_BACKGROUND,
-							color: "var(--color-text-primary)",
-						}
-					: undefined
-			}
-		>
-			{children}
-		</Button>
-	);
-}
-
-function DiffToolbar({
-	mode,
-	onModeChange,
-	isExpanded,
-	onToggleExpand,
-	hideExpand,
-}: {
-	mode: RuntimeWorkspaceChangesMode;
-	onModeChange: (mode: RuntimeWorkspaceChangesMode) => void;
-	isExpanded: boolean;
-	onToggleExpand: () => void;
-	hideExpand?: boolean;
-}): React.ReactElement {
-	return (
-		<div className="flex items-center gap-1 border-b border-divider px-2 py-1">
-			{isExpanded ? (
-				<Button
-					variant="ghost"
-					size="sm"
-					icon={<X size={14} />}
-					onClick={onToggleExpand}
-					className="h-5"
-					aria-label="Collapse expanded diff view"
-				/>
-			) : null}
-			<div className="inline-flex items-center gap-0.5 rounded-md p-0.5">
-				<DiffModeButton active={mode === "working_copy"} onClick={() => onModeChange("working_copy")}>
-					All Changes
-				</DiffModeButton>
-				<DiffModeButton active={mode === "last_turn"} onClick={() => onModeChange("last_turn")}>
-					Last Turn
-				</DiffModeButton>
-			</div>
-			{!hideExpand ? (
-				<Button
-					variant="ghost"
-					size="sm"
-					icon={isExpanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
-					onClick={onToggleExpand}
-					className="ml-auto h-5"
-					aria-label={isExpanded ? "Collapse split diff view" : "Expand split diff view"}
-				/>
+			{!showChanges ? (
+				<button
+					type="button"
+					onClick={onShowChanges}
+					aria-label="Show changes pane"
+					className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-text-secondary hover:text-text-primary"
+				>
+					<GitCompareArrows size={14} />
+					Changes
+				</button>
 			) : null}
 		</div>
 	);
@@ -344,8 +203,6 @@ export function CardDetailView({
 	onSendClineChatMessage,
 	onCancelClineChatTurn,
 	onLoadClineChatMessages,
-	latestClineChatMessage,
-	streamedClineChatMessages,
 	onMoveToTrash,
 	isMoveToTrashLoading,
 	gitHistoryPanel,
@@ -406,8 +263,6 @@ export function CardDetailView({
 	) => Promise<ClineChatActionResult>;
 	onCancelClineChatTurn?: (taskId: string) => Promise<{ ok: boolean; message?: string }>;
 	onLoadClineChatMessages?: (taskId: string) => Promise<ClineChatMessage[] | null>;
-	latestClineChatMessage?: ClineChatMessage | null;
-	streamedClineChatMessages?: ClineChatMessage[] | null;
 	onMoveToTrash: () => void;
 	isMoveToTrashLoading?: boolean;
 	gitHistoryPanel?: ReactNode;
@@ -447,37 +302,30 @@ export function CardDetailView({
 		setAgentPanelRatio,
 		detailDiffFileTreeRatio,
 		setDetailDiffFileTreeRatio,
+		isChangesPaneHidden,
+		setChangesPaneHidden,
 	} = useCardDetailLayout({
 		isDiffExpanded,
 	});
 	const { startDrag: startTaskCardsPanelResize } = useResizeDrag();
 	const { startDrag: startAgentPanelResize } = useResizeDrag();
-	const { startDrag: startDetailDiffResize } = useResizeDrag();
 	const detailLayoutRef = useRef<HTMLDivElement | null>(null);
 	const hasExplicitTaskClineSettings =
 		selection.card.agentId === "cline" || selection.card.clineSettings !== undefined;
 	const mainRowRef = useRef<HTMLDivElement | null>(null);
-	const detailDiffRowRef = useRef<HTMLDivElement | null>(null);
 	const clineAgentChatPanelRef = useRef<ClineAgentChatPanelHandle | null>(null);
 
-	const handleSeparatorMouseDown = useResizeHandler(
+	const handleSeparatorMouseDown = useRatioResizeHandler(
 		detailLayoutRef,
 		taskCardsPanelRatio,
 		setTaskCardsPanelRatio,
 		startTaskCardsPanelResize,
 	);
-	const handleAgentDiffSeparatorMouseDown = useResizeHandler(
+	const handleAgentDiffSeparatorMouseDown = useRatioResizeHandler(
 		mainRowRef,
 		agentPanelRatio,
 		setAgentPanelRatio,
 		startAgentPanelResize,
-	);
-	const handleDetailDiffSeparatorMouseDown = useResizeHandler(
-		detailDiffRowRef,
-		detailDiffFileTreeRatio,
-		setDetailDiffFileTreeRatio,
-		startDetailDiffResize,
-		true,
 	);
 	const taskWorkspaceStateVersion = useTaskWorkspaceStateVersionValue(selection.card.id);
 	const lastTurnViewKey =
@@ -488,16 +336,20 @@ export function CardDetailView({
 					sessionSummary?.previousTurnCheckpoint?.commit ?? "none",
 				].join(":")
 			: null;
-	const { changes: workspaceChanges, isRuntimeAvailable } = useRuntimeWorkspaceChanges(
-		selection.card.id,
-		currentProjectId,
-		selection.card.baseRef,
-		diffMode,
-		taskWorkspaceStateVersion,
-		isDocumentVisible && !gitHistoryPanel && selection.column.id !== "trash" ? DETAIL_DIFF_POLL_INTERVAL_MS : null,
-		lastTurnViewKey,
-		true,
-	);
+	const { changes: workspaceChanges, isRuntimeAvailable } = useRuntimeWorkspaceChanges({
+		taskId: selection.card.id,
+		workspaceId: currentProjectId,
+		baseRef: selection.card.baseRef,
+		mode: diffMode,
+		stateVersion: taskWorkspaceStateVersion,
+		pollIntervalMs:
+			!isChangesPaneHidden && isDocumentVisible && !gitHistoryPanel && selection.column.id !== "trash"
+				? DETAIL_DIFF_POLL_INTERVAL_MS
+				: null,
+		viewKey: lastTurnViewKey,
+		clearOnViewTransition: true,
+		enabled: !isChangesPaneHidden,
+	});
 	const runtimeFiles = workspaceChanges?.files ?? null;
 	const isWorkspaceChangesPending = isRuntimeAvailable && workspaceChanges === null;
 	const hasNoWorkspaceFileChanges =
@@ -507,13 +359,11 @@ export function CardDetailView({
 	const detailContentPanelPercent = `${((1 - taskCardsPanelRatio) * 100).toFixed(1)}%`;
 	const agentPanelPercent = `${(agentPanelRatio * 100).toFixed(1)}%`;
 	const diffPanelPercent = `${((1 - agentPanelRatio) * 100).toFixed(1)}%`;
-	const detailDiffFileTreePanelPercent = `${(detailDiffFileTreeRatio * 100).toFixed(1)}%`;
-	const detailDiffContentPanelPercent = `${((1 - detailDiffFileTreeRatio) * 100).toFixed(1)}%`;
-	const detailDiffFileTreePanelFlex = `0 0 ${detailDiffFileTreePanelPercent}`;
 	const showMoveToTrashActions = selection.column.id === "review" || selection.column.id === "in_progress";
 	const isTaskTerminalEnabled = selection.column.id === "in_progress" || selection.column.id === "review";
 	const effectiveTaskAgentId = sessionSummary?.agentId ?? selection.card.agentId ?? selectedAgentId;
 	const showClineAgentChatPanel = isNativeClineAgentSelected(effectiveTaskAgentId);
+	const detailChatStream = useTaskChatStream(showClineAgentChatPanel ? selection.card.id : null);
 	const availablePaths = useMemo(() => {
 		if (!runtimeFiles || runtimeFiles.length === 0) {
 			return [];
@@ -586,16 +436,25 @@ export function CardDetailView({
 	);
 
 	useEffect(() => {
+		if (isChangesPaneHidden) {
+			return;
+		}
 		if (selectedPath && availablePaths.includes(selectedPath)) {
 			return;
 		}
 		setSelectedPath(availablePaths[0] ?? null);
-	}, [availablePaths, selectedPath]);
+	}, [availablePaths, isChangesPaneHidden, selectedPath]);
 
 	useEffect(() => {
 		setDiffComments(new Map());
 		setDiffMode("working_copy");
 	}, [selection.card.id]);
+
+	useEffect(() => {
+		if (isChangesPaneHidden) {
+			setMobileTab("chat");
+		}
+	}, [isChangesPaneHidden]);
 
 	const handleToggleDiffExpand = useCallback(() => {
 		if (!isDiffExpanded && bottomTerminalOpen) {
@@ -603,6 +462,16 @@ export function CardDetailView({
 		}
 		setIsDiffExpanded((previous) => !previous);
 	}, [bottomTerminalOpen, isDiffExpanded, onBottomTerminalClose]);
+
+	const handleHideChangesPane = useCallback(() => {
+		setIsDiffExpanded(false);
+		setChangesPaneHidden(true);
+	}, [setChangesPaneHidden]);
+
+	const handleShowChangesPane = useCallback(() => {
+		setChangesPaneHidden(false);
+		setMobileTab("diff");
+	}, [setChangesPaneHidden]);
 
 	const handleAddDiffComments = useCallback(
 		(formatted: string) => {
@@ -648,8 +517,7 @@ export function CardDetailView({
 			onSendMessage={onSendClineChatMessage}
 			onCancelTurn={onCancelClineChatTurn}
 			onLoadMessages={onLoadClineChatMessages}
-			incomingMessages={streamedClineChatMessages}
-			incomingMessage={latestClineChatMessage}
+			incomingMessages={detailChatStream.messages}
 			onCommit={onAgentCommitTask ? () => onAgentCommitTask(selection.card.id) : undefined}
 			onOpenPr={onAgentOpenPrTask ? () => onAgentOpenPrTask(selection.card.id) : undefined}
 			isCommitLoading={agentCommitTaskLoadingById?.[selection.card.id] ?? false}
@@ -704,7 +572,12 @@ export function CardDetailView({
 	if (isMobile) {
 		return (
 			<div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-surface-0">
-				<MobileDetailTabBar activeTab={mobileTab} onTabChange={setMobileTab} />
+				<MobileDetailTabBar
+					activeTab={mobileTab}
+					onTabChange={setMobileTab}
+					showChanges={!isChangesPaneHidden}
+					onShowChanges={handleShowChangesPane}
+				/>
 				<div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
 					<div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
 						{/* Chat panel */}
@@ -719,37 +592,33 @@ export function CardDetailView({
 							className="min-h-0 min-w-0 flex-1 flex-col"
 							style={{ display: mobileTab === "diff" ? "flex" : "none" }}
 						>
-							{isRuntimeAvailable ? (
-								<DiffToolbar
-									mode={diffMode}
-									onModeChange={setDiffMode}
-									isExpanded={false}
-									onToggleExpand={handleToggleDiffExpand}
-									hideExpand
-								/>
-							) : null}
-							<div className="flex min-h-0 flex-1">
-								{isWorkspaceChangesPending ? (
-									<WorkspaceChangesLoadingPanel panelFlex="1 1 0" />
-								) : hasNoWorkspaceFileChanges ? (
-									<WorkspaceChangesEmptyPanel title={emptyDiffTitle} />
-								) : (
-									<DiffViewerPanel
-										workspaceFiles={isRuntimeAvailable ? runtimeFiles : null}
-										selectedPath={selectedPath}
-										onSelectedPathChange={setSelectedPath}
-										viewMode="unified"
-										onAddToTerminal={
-											onAddReviewComments || showClineAgentChatPanel ? handleAddDiffComments : undefined
-										}
-										onSendToTerminal={
-											onSendReviewComments || showClineAgentChatPanel ? handleSendDiffComments : undefined
-										}
-										comments={diffComments}
-										onCommentsChange={setDiffComments}
-									/>
-								)}
-							</div>
+							<ChangesPane
+								layout="mobile"
+								isHidden={isChangesPaneHidden}
+								onHide={handleHideChangesPane}
+								onShow={handleShowChangesPane}
+								isExpanded={false}
+								onToggleExpand={handleToggleDiffExpand}
+								mode={diffMode}
+								onModeChange={setDiffMode}
+								isRuntimeAvailable={isRuntimeAvailable}
+								isPending={isWorkspaceChangesPending}
+								hasNoChanges={hasNoWorkspaceFileChanges}
+								emptyTitle={emptyDiffTitle}
+								workspaceFiles={isRuntimeAvailable ? runtimeFiles : null}
+								selectedPath={selectedPath}
+								onSelectedPathChange={setSelectedPath}
+								onAddToTerminal={
+									onAddReviewComments || showClineAgentChatPanel ? handleAddDiffComments : undefined
+								}
+								onSendToTerminal={
+									onSendReviewComments || showClineAgentChatPanel ? handleSendDiffComments : undefined
+								}
+								comments={diffComments}
+								onCommentsChange={setDiffComments}
+								fileTreeRatio={detailDiffFileTreeRatio}
+								onFileTreeRatioChange={setDetailDiffFileTreeRatio}
+							/>
 						</div>
 						{/* Files panel */}
 						<div
@@ -843,11 +712,14 @@ export function CardDetailView({
 						<div ref={mainRowRef} className="flex min-h-0 flex-1 overflow-hidden">
 							<div
 								className="min-h-0 min-w-0"
-								style={{ display: isDiffExpanded ? "none" : "flex", width: agentPanelPercent }}
+								style={{
+									display: isDiffExpanded ? "none" : "flex",
+									...(isChangesPaneHidden ? { flex: "1 1 0" } : { width: agentPanelPercent }),
+								}}
 							>
 								{agentChatPanel}
 							</div>
-							{!isDiffExpanded ? (
+							{!isDiffExpanded && !isChangesPaneHidden ? (
 								<ResizeHandle
 									orientation="vertical"
 									ariaLabel="Resize agent and diff panels"
@@ -857,66 +729,41 @@ export function CardDetailView({
 							) : null}
 							<div
 								className="flex min-h-0 min-w-0 flex-col"
-								style={{ width: isDiffExpanded ? "100%" : diffPanelPercent }}
+								style={{
+									width: isChangesPaneHidden
+										? CHANGES_PANE_RAIL_WIDTH
+										: isDiffExpanded
+											? "100%"
+											: diffPanelPercent,
+								}}
 							>
-								{isRuntimeAvailable ? (
-									<DiffToolbar
-										mode={diffMode}
-										onModeChange={setDiffMode}
-										isExpanded={isDiffExpanded}
-										onToggleExpand={handleToggleDiffExpand}
-									/>
-								) : null}
-								<div className="flex min-h-0 flex-1">
-									{isWorkspaceChangesPending ? (
-										<WorkspaceChangesLoadingPanel panelFlex={detailDiffFileTreePanelFlex} />
-									) : hasNoWorkspaceFileChanges ? (
-										<WorkspaceChangesEmptyPanel title={emptyDiffTitle} />
-									) : (
-										<div ref={detailDiffRowRef} className="flex min-w-0 flex-1">
-											<div
-												className="flex min-h-0 min-w-0"
-												style={{ flex: `0 0 ${detailDiffContentPanelPercent}` }}
-											>
-												<DiffViewerPanel
-													workspaceFiles={isRuntimeAvailable ? runtimeFiles : null}
-													selectedPath={selectedPath}
-													onSelectedPathChange={setSelectedPath}
-													viewMode={isDiffExpanded ? "split" : "unified"}
-													onAddToTerminal={
-														onAddReviewComments || showClineAgentChatPanel
-															? handleAddDiffComments
-															: undefined
-													}
-													onSendToTerminal={
-														onSendReviewComments || showClineAgentChatPanel
-															? handleSendDiffComments
-															: undefined
-													}
-													comments={diffComments}
-													onCommentsChange={setDiffComments}
-												/>
-											</div>
-											<ResizeHandle
-												orientation="vertical"
-												ariaLabel="Resize detail diff panels"
-												onMouseDown={handleDetailDiffSeparatorMouseDown}
-												className="z-10"
-											/>
-											<div
-												className="flex min-h-0 min-w-0"
-												style={{ flex: `0 0 ${detailDiffFileTreePanelPercent}` }}
-											>
-												<FileTreePanel
-													workspaceFiles={isRuntimeAvailable ? runtimeFiles : null}
-													selectedPath={selectedPath}
-													onSelectPath={setSelectedPath}
-													panelFlex="1 1 0"
-												/>
-											</div>
-										</div>
-									)}
-								</div>
+								<ChangesPane
+									layout="desktop"
+									isHidden={isChangesPaneHidden}
+									onHide={handleHideChangesPane}
+									onShow={handleShowChangesPane}
+									isExpanded={isDiffExpanded}
+									onToggleExpand={handleToggleDiffExpand}
+									mode={diffMode}
+									onModeChange={setDiffMode}
+									isRuntimeAvailable={isRuntimeAvailable}
+									isPending={isWorkspaceChangesPending}
+									hasNoChanges={hasNoWorkspaceFileChanges}
+									emptyTitle={emptyDiffTitle}
+									workspaceFiles={isRuntimeAvailable ? runtimeFiles : null}
+									selectedPath={selectedPath}
+									onSelectedPathChange={setSelectedPath}
+									onAddToTerminal={
+										onAddReviewComments || showClineAgentChatPanel ? handleAddDiffComments : undefined
+									}
+									onSendToTerminal={
+										onSendReviewComments || showClineAgentChatPanel ? handleSendDiffComments : undefined
+									}
+									comments={diffComments}
+									onCommentsChange={setDiffComments}
+									fileTreeRatio={detailDiffFileTreeRatio}
+									onFileTreeRatioChange={setDetailDiffFileTreeRatio}
+								/>
 							</div>
 						</div>
 						{bottomTerminalOpen && bottomTerminalTaskId ? (

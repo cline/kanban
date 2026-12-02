@@ -54,23 +54,26 @@ function HookHarness({
 	taskId,
 	viewKey = null,
 	clearOnViewTransition = true,
+	enabled = true,
 	onSnapshot,
 }: {
 	taskId: string;
 	viewKey?: string | null;
 	clearOnViewTransition?: boolean;
+	enabled?: boolean;
 	onSnapshot: (snapshot: HookSnapshot) => void;
 }): null {
-	const workspaceChanges = useRuntimeWorkspaceChanges(
+	const workspaceChanges = useRuntimeWorkspaceChanges({
 		taskId,
-		"project-1",
-		"main",
-		"working_copy",
-		0,
-		null,
+		workspaceId: "project-1",
+		baseRef: "main",
+		mode: "working_copy",
+		stateVersion: 0,
+		pollIntervalMs: null,
 		viewKey,
 		clearOnViewTransition,
-	);
+		enabled,
+	});
 
 	useEffect(() => {
 		onSnapshot({
@@ -274,6 +277,39 @@ describe("useRuntimeWorkspaceChanges", () => {
 
 		expect(snapshots.at(-1)).toMatchObject({
 			paths: ["turn-2.ts"],
+			isLoading: false,
+			isRuntimeAvailable: true,
+		});
+	});
+
+	it("skips the query while disabled and fetches once re-enabled", async () => {
+		getChangesQueryMock.mockResolvedValue(createWorkspaceChangesResponse("enabled.ts"));
+
+		const snapshots: HookSnapshot[] = [];
+		const onSnapshot = (snapshot: HookSnapshot) => {
+			snapshots.push(snapshot);
+		};
+
+		await act(async () => {
+			root.render(<HookHarness taskId="task-a" enabled={false} onSnapshot={onSnapshot} />);
+			await Promise.resolve();
+		});
+
+		expect(getChangesQueryMock).not.toHaveBeenCalled();
+		expect(snapshots.at(-1)).toMatchObject({
+			paths: [],
+			isLoading: false,
+			isRuntimeAvailable: true,
+		});
+
+		await act(async () => {
+			root.render(<HookHarness taskId="task-a" enabled onSnapshot={onSnapshot} />);
+			await Promise.resolve();
+		});
+
+		expect(getChangesQueryMock).toHaveBeenCalledTimes(1);
+		expect(snapshots.at(-1)).toMatchObject({
+			paths: ["enabled.ts"],
 			isLoading: false,
 			isRuntimeAvailable: true,
 		});
