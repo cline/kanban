@@ -178,6 +178,7 @@ const savedClineOauthConfig = {
 	openPrPromptTemplate: "",
 	commitPromptTemplateDefault: "",
 	openPrPromptTemplateDefault: "",
+	worktreeSetupCommand: null,
 	globalConfigPath: null,
 	projectConfigPath: null,
 	agents: [

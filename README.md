@@ -52,10 +52,15 @@ Create a task card manually, or open the sidebar chat and ask your agent to brea
 <kbd>⌘</kbd> + click a card to link it to another task. When a card is completed and moved to trash, linked tasks auto-start. Combine with auto-commit for fully autonomous dependency chains: one task completes → commits → kicks off the next → repeat. It’s a pretty magical experience asking your agent to decompose a big task into subtasks that auto-commit - he’ll cleverly do it in a way that parallelizes for maximum efficiency and links tasks together for end-to-end autonomy.
 
 ### 4. Start tasks
-Hit the play button on a card. Kanban creates an ephemeral worktree just for that task so agents work in parallel without merge conflicts. Under the hood, it also symlinks gitignored files like `node_modules` so you don't have to worry about slow `npm install`s for each copy of your project.
+Hit the play button on a card. Kanban creates an ephemeral worktree just for that task so agents work in parallel without merge conflicts. Under the hood, it provisions your gitignored dependencies into that worktree so tasks can build, test, and typecheck immediately:
+
+- Dependency directories (`node_modules`, `.venv`, `vendor`, `Pods`, ...) and ignored files like `.env` are shared from your base checkout through [symlinks](https://en.wikipedia.org/wiki/Symbolic_link).
+- Frameworks that cannot resolve modules through a symlink (Next.js / Turbopack) get a reflink or copy-on-write clone instead, so their dependencies still work.
+- Build outputs (`.next`, `dist`, `target`, ...) are never shared, so parallel tasks cannot corrupt each other's builds.
+- If your base checkout has no dependencies installed, or your stack needs a real install, set a **Worktree setup** command in Settings → Project (for example `npm ci` or `uv sync`). Kanban runs it inside the new worktree before the agent starts.
 
 > [!NOTE]
-> [Symlinks (symbolic links)](https://en.wikipedia.org/wiki/Symbolic_link) are special "shortcuts" pointing to another file or directory, allowing access to the target from a new location without duplicating data. They work great in this case since you typically don't modify gitignored files in day-to-day work, but for when you do then don't use Kanban.
+> Symlinks are "shortcuts" pointing to another file or directory, allowing access to the target from a new location without duplicating data. They work great here since you typically don't modify gitignored files in day-to-day work — for the cases where you do, use a worktree setup command instead.
 
 As agents work, Kanban uses hooks to display the latest message or tool call on each card, so you can monitor hundreds of agents at a glance without opening each one.
 

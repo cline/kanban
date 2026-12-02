@@ -59,6 +59,7 @@ function createRuntimeConfigResponse(
 		openPrPromptTemplate: "",
 		commitPromptTemplateDefault: "",
 		openPrPromptTemplateDefault: "",
+		worktreeSetupCommand: null,
 	};
 	return {
 		...nextConfig,

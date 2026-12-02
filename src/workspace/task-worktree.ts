@@ -1,59 +1,26 @@
-import { access, lstat, mkdir, readdir, readFile, rm, symlink } from "node:fs/promises";
+import { access, mkdir, readdir, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
-
+import { loadProjectWorktreeSetupCommand } from "../config/project-worktree-config";
 import type {
 	RuntimeTaskWorkspaceInfoResponse,
 	RuntimeWorktreeDeleteResponse,
 	RuntimeWorktreeEnsureResponse,
+	RuntimeWorktreeSetupSummary,
 } from "../core/api-contract";
+import { reportRuntimeWarning } from "../core/runtime-logger";
 import { type LockRequest, lockedFileSystem } from "../fs/locked-file-system";
-import { getRuntimeHomePath, getTaskWorktreesHomePath, loadWorkspaceContext } from "../state/workspace-state";
+import { getTaskWorktreesHomePath, loadWorkspaceContext } from "../state/workspace-state";
 import { getGitCommandErrorMessage, getGitStdout, readGitHeadInfo, runGit } from "./git-utils";
+import { applyTaskPatch, captureTaskPatch, deleteTaskPatchFiles, findTaskPatch } from "./task-worktree-patch";
 import { getWorkspaceFolderLabelForWorktreePath, normalizeTaskIdForWorktreePath } from "./task-worktree-path";
-import { listTurbopackNodeModulesSymlinkSkipPaths } from "./task-worktree-turbopack";
+import {
+	buildWorktreeMirrorWarning,
+	syncIgnoredPathsIntoWorktree,
+	type WorktreeMirrorReport,
+} from "./worktree-dependency-mirror";
+import { detectWorktreeSetupCommand, runWorktreeSetupCommand } from "./worktree-setup-command";
 
-const KANBAN_MANAGED_EXCLUDE_BLOCK_START = "# kanban-managed-symlinked-ignored-paths:start";
-const KANBAN_MANAGED_EXCLUDE_BLOCK_END = "# kanban-managed-symlinked-ignored-paths:end";
-const KANBAN_TRASHED_TASK_PATCHES_DIR_NAME = "trashed-task-patches";
 const KANBAN_TASK_WORKTREE_SETUP_LOCKFILE_NAME = "kanban-task-worktree-setup.lock";
-const TASK_PATCH_FILE_SUFFIX = ".patch";
-
-const SYMLINK_PATH_SEGMENT_BLACKLIST = new Set([
-	".git",
-	".DS_Store",
-	"Thumbs.db",
-	"Desktop.ini",
-	"Icon\r",
-	".Spotlight-V100",
-	".Trashes",
-]);
-
-type CreateSymlink = (target: string, path: string, type: "dir" | "file") => Promise<void>;
-
-export async function mirrorIgnoredPath(options: {
-	sourcePath: string;
-	targetPath: string;
-	isDirectory: boolean;
-	createSymlink?: CreateSymlink;
-}): Promise<"mirrored" | "skipped"> {
-	const createSymlink = options.createSymlink ?? symlink;
-	try {
-		await createSymlink(options.sourcePath, options.targetPath, options.isDirectory ? "dir" : "file");
-		return "mirrored";
-	} catch {
-		return "skipped";
-	}
-}
-
-function toPlatformRelativePath(path: string): string {
-	return path
-		.trim()
-		.replaceAll("\\", "/")
-		.replace(/\/+$/g, "")
-		.split("/")
-		.filter((segment) => segment.length > 0)
-		.join("/");
-}
 
 async function pathExists(path: string): Promise<boolean> {
 	try {
@@ -124,162 +91,9 @@ function getWorktreesBaseRootPath(): string {
 	return getTaskWorktreesHomePath();
 }
 
-function getTrashedTaskPatchesRootPath(): string {
-	return join(getRuntimeHomePath(), KANBAN_TRASHED_TASK_PATCHES_DIR_NAME);
-}
-
 function getTaskWorktreePath(repoPath: string, taskId: string): string {
 	const workspaceLabel = getWorkspaceFolderLabelForWorktreePath(repoPath);
 	return join(getWorktreesRootPath(taskId), workspaceLabel);
-}
-
-function getTaskPatchFilePrefix(taskId: string): string {
-	return `${normalizeTaskIdForWorktreePath(taskId)}.`;
-}
-
-function parseTaskPatchCommit(taskId: string, filename: string): string | null {
-	const prefix = getTaskPatchFilePrefix(taskId);
-	if (!filename.startsWith(prefix) || !filename.endsWith(TASK_PATCH_FILE_SUFFIX)) {
-		return null;
-	}
-	const commit = filename.slice(prefix.length, -TASK_PATCH_FILE_SUFFIX.length).trim();
-	return commit.length > 0 ? commit : null;
-}
-
-async function listTaskPatchFiles(taskId: string): Promise<string[]> {
-	const patchesRootPath = getTrashedTaskPatchesRootPath();
-	try {
-		const entries = await readdir(patchesRootPath);
-		return entries.filter((entry) => parseTaskPatchCommit(taskId, entry) !== null);
-	} catch {
-		return [];
-	}
-}
-
-async function deleteTaskPatchFiles(taskId: string): Promise<void> {
-	const patchesRootPath = getTrashedTaskPatchesRootPath();
-	const filenames = await listTaskPatchFiles(taskId);
-	await Promise.all(filenames.map((filename) => rm(join(patchesRootPath, filename), { force: true })));
-}
-
-async function findTaskPatch(taskId: string): Promise<{ path: string; commit: string } | null> {
-	const patchesRootPath = getTrashedTaskPatchesRootPath();
-	const filenames = await listTaskPatchFiles(taskId);
-	const filename = filenames.sort().at(-1);
-	if (!filename) {
-		return null;
-	}
-	const commit = parseTaskPatchCommit(taskId, filename);
-	if (!commit) {
-		return null;
-	}
-	return {
-		path: join(patchesRootPath, filename),
-		commit,
-	};
-}
-
-function ensureTrailingNewline(value: string): string {
-	return value.endsWith("\n") ? value : `${value}\n`;
-}
-
-async function listUntrackedPaths(worktreePath: string): Promise<string[]> {
-	// Original used runGitRaw (throws on failure).
-	const output = await getGitStdout(["ls-files", "--others", "--exclude-standard", "-z"], worktreePath, {
-		trimStdout: false,
-	});
-	return output
-		.split("\0")
-		.map((path) => path.trim())
-		.filter((path) => path.length > 0);
-}
-
-async function captureTaskPatch(options: { repoPath: string; taskId: string; worktreePath: string }): Promise<void> {
-	const headCommit = await getGitStdout(["rev-parse", "--verify", "HEAD"], options.worktreePath);
-
-	const trackedResult = await runGit(options.worktreePath, ["diff", "--binary", "HEAD", "--"], { trimStdout: false });
-	if (!trackedResult.ok && trackedResult.exitCode !== 1) {
-		throw new Error(trackedResult.error ?? "Failed to capture tracked diff.");
-	}
-	const trackedPatch = trackedResult.stdout;
-	const patchChunks = trackedPatch.trim().length > 0 ? [ensureTrailingNewline(trackedPatch)] : [];
-
-	for (const relativePath of await listUntrackedPaths(options.worktreePath)) {
-		const untrackedResult = await runGit(
-			options.worktreePath,
-			["diff", "--binary", "--no-index", "--", "/dev/null", relativePath],
-			{ trimStdout: false },
-		);
-		if (!untrackedResult.ok && untrackedResult.exitCode !== 1) {
-			throw new Error(untrackedResult.error ?? "Failed to capture untracked diff.");
-		}
-		const untrackedPatch = untrackedResult.stdout;
-		if (untrackedPatch.trim().length > 0) {
-			patchChunks.push(ensureTrailingNewline(untrackedPatch));
-		}
-	}
-
-	await deleteTaskPatchFiles(options.taskId);
-	if (patchChunks.length === 0) {
-		return;
-	}
-
-	const patchesRootPath = getTrashedTaskPatchesRootPath();
-	await mkdir(patchesRootPath, { recursive: true });
-	const patchPath = join(
-		patchesRootPath,
-		`${normalizeTaskIdForWorktreePath(options.taskId)}.${headCommit}${TASK_PATCH_FILE_SUFFIX}`,
-	);
-	await lockedFileSystem.writeTextFileAtomic(patchPath, patchChunks.join(""));
-}
-
-async function applyTaskPatch(patchPath: string, worktreePath: string): Promise<void> {
-	await getGitStdout(["apply", "--binary", "--whitespace=nowarn", patchPath], worktreePath);
-}
-
-function shouldSkipSymlink(relativePath: string): boolean {
-	const segments = relativePath.split("/").filter((segment) => segment.length > 0);
-	if (segments.length === 0) {
-		return true;
-	}
-	return segments.some((segment) => SYMLINK_PATH_SEGMENT_BLACKLIST.has(segment));
-}
-
-function isPathWithinRoot(path: string, root: string): boolean {
-	return path === root || path.startsWith(`${root}/`);
-}
-
-function getUniquePaths(relativePaths: string[]): string[] {
-	const uniquePaths = Array.from(new Set(relativePaths.map((path) => toPlatformRelativePath(path)).filter(Boolean)));
-	uniquePaths.sort((left, right) => {
-		const leftDepth = left.split("/").length;
-		const rightDepth = right.split("/").length;
-		if (leftDepth !== rightDepth) {
-			return leftDepth - rightDepth;
-		}
-		return left.localeCompare(right);
-	});
-
-	const roots: string[] = [];
-	for (const path of uniquePaths) {
-		if (roots.some((root) => isPathWithinRoot(path, root))) {
-			continue;
-		}
-		roots.push(path);
-	}
-
-	return roots;
-}
-
-async function listIgnoredPaths(repoPath: string): Promise<string[]> {
-	const output = await getGitStdout(
-		["ls-files", "--others", "--ignored", "--exclude-per-directory=.gitignore", "--directory"],
-		repoPath,
-	);
-	return output
-		.split("\n")
-		.map((line) => toPlatformRelativePath(line))
-		.filter((line) => line.length > 0);
 }
 
 async function worktreeHasConfiguredSubmodules(worktreePath: string): Promise<boolean> {
@@ -298,96 +112,6 @@ async function worktreeHasConfiguredSubmodules(worktreePath: string): Promise<bo
 	return result.ok && result.stdout.length > 0;
 }
 
-function escapeGitIgnoreLiteral(path: string): string {
-	const normalized = toPlatformRelativePath(path);
-	return normalized
-		.replace(/\\/g, "\\\\")
-		.replace(/^([#!])/u, "\\$1")
-		.replace(/([*?[])/g, "\\$1");
-}
-
-function stripManagedExcludeBlock(content: string): string {
-	const lines = content.split("\n");
-	const nextLines: string[] = [];
-	let insideManagedBlock = false;
-	for (const line of lines) {
-		if (line === KANBAN_MANAGED_EXCLUDE_BLOCK_START) {
-			insideManagedBlock = true;
-			continue;
-		}
-		if (line === KANBAN_MANAGED_EXCLUDE_BLOCK_END) {
-			insideManagedBlock = false;
-			continue;
-		}
-		if (!insideManagedBlock) {
-			nextLines.push(line);
-		}
-	}
-	return nextLines.join("\n").replace(/\n+$/g, "");
-}
-
-async function syncManagedIgnoredPathExcludes(repoPath: string, relativePaths: string[]): Promise<void> {
-	const excludePathOutput = await getGitStdout(["rev-parse", "--git-path", "info/exclude"], repoPath);
-	if (!excludePathOutput) {
-		return;
-	}
-	const excludePath = isAbsolute(excludePathOutput) ? excludePathOutput : join(repoPath, excludePathOutput);
-
-	const existingContent = await readFile(excludePath, "utf8").catch(() => "");
-	const preservedContent = stripManagedExcludeBlock(existingContent);
-	const managedPaths = getUniquePaths(relativePaths);
-	const managedBlock =
-		managedPaths.length === 0
-			? ""
-			: [
-					KANBAN_MANAGED_EXCLUDE_BLOCK_START,
-					"# Keep symlinked ignored paths ignored inside Kanban task worktrees.",
-					...managedPaths.map((relativePath) => `/${escapeGitIgnoreLiteral(relativePath)}`),
-					KANBAN_MANAGED_EXCLUDE_BLOCK_END,
-				].join("\n");
-
-	const nextContent = [preservedContent, managedBlock].filter(Boolean).join("\n\n").replace(/\n+$/g, "");
-	const normalizedNextContent = nextContent ? `${nextContent}\n` : "";
-	if (normalizedNextContent === existingContent) {
-		return;
-	}
-
-	await lockedFileSystem.writeTextFileAtomic(excludePath, normalizedNextContent);
-}
-
-async function syncIgnoredPathsIntoWorktree(repoPath: string, worktreePath: string): Promise<void> {
-	const ignoredPaths = getUniquePaths(await listIgnoredPaths(repoPath)).filter(
-		(relativePath) => !shouldSkipSymlink(relativePath),
-	);
-	const turbopackNodeModulesSkipPaths = new Set(await listTurbopackNodeModulesSymlinkSkipPaths(repoPath));
-	const mirroredIgnoredPaths = ignoredPaths.filter((relativePath) => !turbopackNodeModulesSkipPaths.has(relativePath));
-
-	await syncManagedIgnoredPathExcludes(repoPath, mirroredIgnoredPaths);
-	for (const relativePath of mirroredIgnoredPaths) {
-		if (shouldSkipSymlink(relativePath)) {
-			continue;
-		}
-
-		const sourcePath = join(repoPath, relativePath);
-		if (!(await pathExists(sourcePath))) {
-			continue;
-		}
-
-		const targetPath = join(worktreePath, relativePath);
-		if (await pathExists(targetPath)) {
-			continue;
-		}
-
-		const sourceStat = await lstat(sourcePath);
-		await mkdir(dirname(targetPath), { recursive: true });
-		await mirrorIgnoredPath({
-			sourcePath,
-			targetPath,
-			isDirectory: sourceStat.isDirectory(),
-		});
-	}
-}
-
 async function initializeSubmodulesIfNeeded(worktreePath: string): Promise<void> {
 	if (!(await worktreeHasConfiguredSubmodules(worktreePath))) {
 		return;
@@ -396,13 +120,72 @@ async function initializeSubmodulesIfNeeded(worktreePath: string): Promise<void>
 	await getGitStdout(["submodule", "update", "--init", "--recursive"], worktreePath);
 }
 
-async function prepareNewTaskWorktree(repoPath: string, worktreePath: string): Promise<void> {
+async function runWorktreeSetup(
+	repoPath: string,
+	worktreePath: string,
+): Promise<{ report: WorktreeMirrorReport; setup?: RuntimeWorktreeSetupSummary }> {
+	const setupCommand = await loadProjectWorktreeSetupCommand(repoPath);
+	const report = await syncIgnoredPathsIntoWorktree({
+		repoPath,
+		worktreePath,
+		dependenciesProvisionedBySetupCommand: Boolean(setupCommand),
+		// A hardlink clone shares inodes with the base checkout, so keep the
+		// isolated copy path when a setup command will write dependency files.
+		allowHardlink: !setupCommand,
+	});
+
+	if (!setupCommand) {
+		const suggestion = report.dependencyPathsFound.length === 0 ? await detectWorktreeSetupCommand(repoPath) : null;
+		if (suggestion) {
+			report.notes.push(
+				`No dependency directories were found in the base checkout. Set a worktree setup command in Kanban settings to provision them automatically (suggested: \`${suggestion.command}\`).`,
+			);
+		}
+		return { report };
+	}
+
+	const result = await runWorktreeSetupCommand({
+		command: setupCommand.command,
+		cwd: worktreePath,
+		...(setupCommand.timeoutMs ? { timeoutMs: setupCommand.timeoutMs } : {}),
+	});
+	if (!result.ok) {
+		const reason = result.timedOut ? `timed out after ${result.durationMs}ms` : `exited with code ${result.exitCode}`;
+		report.notes.push(`Worktree setup command \`${setupCommand.command}\` ${reason}.`);
+		reportRuntimeWarning(`Worktree setup command failed in ${worktreePath}: ${result.output}`);
+	}
+
+	return {
+		report,
+		setup: {
+			command: setupCommand.command,
+			status: result.ok ? "succeeded" : "failed",
+			...(result.output ? { output: result.output } : {}),
+		},
+	};
+}
+
+async function prepareNewTaskWorktree(
+	repoPath: string,
+	worktreePath: string,
+): Promise<{ report: WorktreeMirrorReport; setup?: RuntimeWorktreeSetupSummary }> {
 	try {
 		await initializeSubmodulesIfNeeded(worktreePath);
-		await syncIgnoredPathsIntoWorktree(repoPath, worktreePath);
+		return await runWorktreeSetup(repoPath, worktreePath);
 	} catch (error) {
 		await removeTaskWorktreeInternal(repoPath, worktreePath).catch(() => {});
 		throw error;
+	}
+}
+
+async function refreshExistingWorktreeIgnoredPaths(repoPath: string, worktreePath: string): Promise<void> {
+	// Existing worktrees are normally provisioned already, so everything that
+	// exists is skipped quickly. Failures must not block task start.
+	try {
+		await syncIgnoredPathsIntoWorktree({ repoPath, worktreePath });
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		reportRuntimeWarning(`Could not refresh ignored paths in ${worktreePath}: ${message}`);
 	}
 }
 
@@ -449,7 +232,7 @@ export async function ensureTaskWorktreeIfDoesntExist(options: {
 		// worktrees are now treated as authoritative and only missing worktrees are created.
 		const existingResult = await runGit(worktreePath, ["rev-parse", "HEAD"]);
 		if (existingResult.ok && existingResult.stdout) {
-			await syncIgnoredPathsIntoWorktree(context.repoPath, worktreePath);
+			await refreshExistingWorktreeIgnoredPaths(context.repoPath, worktreePath);
 			return {
 				ok: true,
 				path: worktreePath,
@@ -461,7 +244,7 @@ export async function ensureTaskWorktreeIfDoesntExist(options: {
 		return await withTaskWorktreeSetupLock(context.repoPath, async () => {
 			const lockedExistingCommit = await tryRunGit(worktreePath, ["rev-parse", "HEAD"]);
 			if (lockedExistingCommit) {
-				await syncIgnoredPathsIntoWorktree(context.repoPath, worktreePath);
+				await refreshExistingWorktreeIgnoredPaths(context.repoPath, worktreePath);
 				return {
 					ok: true,
 					path: worktreePath,
@@ -531,7 +314,7 @@ export async function ensureTaskWorktreeIfDoesntExist(options: {
 					"Could not restore the saved task patch onto its original commit. Started from the task base ref instead.";
 				await getGitStdout(["worktree", "add", "--detach", worktreePath, baseCommit], context.repoPath);
 			}
-			await prepareNewTaskWorktree(context.repoPath, worktreePath);
+			const prepared = await prepareNewTaskWorktree(context.repoPath, worktreePath);
 
 			if (storedPatch && baseCommit === storedPatch.commit) {
 				try {
@@ -542,12 +325,26 @@ export async function ensureTaskWorktreeIfDoesntExist(options: {
 				}
 			}
 
+			const provisioningWarning = [buildWorktreeMirrorWarning(prepared.report), ...prepared.report.notes]
+				.filter(Boolean)
+				.join(" ");
+			const combinedWarning = [warning, provisioningWarning].filter(Boolean).join(" ") || undefined;
+
 			return {
 				ok: true,
 				path: worktreePath,
 				baseRef: requestedBaseRef,
 				baseCommit,
-				warning,
+				...(combinedWarning ? { warning: combinedWarning } : {}),
+				...(prepared.report.mirrored.length > 0 || prepared.report.skipped.length > 0
+					? {
+							mirroring: {
+								mirrored: prepared.report.mirrored,
+								skipped: prepared.report.skipped,
+							},
+						}
+					: {}),
+				...(prepared.setup ? { setup: prepared.setup } : {}),
 			};
 		});
 	} catch (error) {
@@ -580,11 +377,7 @@ export async function deleteTaskWorktree(options: {
 		}
 
 		try {
-			await captureTaskPatch({
-				repoPath: options.repoPath,
-				taskId,
-				worktreePath,
-			});
+			await captureTaskPatch({ taskId, worktreePath });
 		} catch {
 			// Patch capture is best-effort. A corrupted or partially-created
 			// worktree (e.g. plain directory, no git init) should still be removed.
