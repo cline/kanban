@@ -1,8 +1,12 @@
-import * as Collapsible from "@radix-ui/react-collapsible";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { ChevronDown, ChevronUp, Ellipsis, ExternalLink, Info, Lightbulb, Plus, X } from "lucide-react";
+import { Ellipsis, Lightbulb, Plus, X } from "lucide-react";
 import { type MouseEvent as ReactMouseEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { canShowFeaturebaseFeedbackButton } from "@/components/featurebase-feedback-button";
+import {
+	ProjectSupportFooter,
+	RestoreSupportCardsButton,
+	ShortcutsCard,
+} from "@/components/project-navigation-support-cards";
 import { Button } from "@/components/ui/button";
 import { ClineIcon } from "@/components/ui/cline-icon";
 import { cn } from "@/components/ui/cn";
@@ -16,10 +20,10 @@ import {
 	AlertDialogHeader,
 	AlertDialogTitle,
 } from "@/components/ui/dialog";
-import { Kbd } from "@/components/ui/kbd";
 import { Spinner } from "@/components/ui/spinner";
 import type { FeaturebaseFeedbackState } from "@/hooks/use-featurebase-feedback-widget";
 import { useIsMobile } from "@/hooks/use-is-mobile";
+import { useProjectNavigationSupportCards } from "@/hooks/use-project-navigation-support-cards";
 import type { RuntimeAgentId, RuntimeClineProviderSettings, RuntimeProjectSummary } from "@/runtime/types";
 import {
 	LocalStorageKey,
@@ -28,14 +32,12 @@ import {
 	writeLocalStorageItem,
 } from "@/storage/local-storage-store";
 import { formatPathForDisplay } from "@/utils/path-display";
-import { isMacPlatform, modifierKeyLabel } from "@/utils/platform";
 import { useUnmount, useWindowEvent } from "@/utils/react-use";
 
 const COLLAPSED_WIDTH = 48;
 const SIDEBAR_COLLAPSE_THRESHOLD = 120;
 const SIDEBAR_MIN_EXPANDED_WIDTH = 200;
 const SIDEBAR_MAX_EXPANDED_WIDTH = 600;
-const GITHUB_ISSUES_URL = "https://github.com/cline/kanban/issues";
 
 interface TaskCountBadge {
 	id: string;
@@ -90,6 +92,8 @@ export function ProjectNavigationPanel({
 		clineProviderSettings,
 		featurebaseFeedbackState,
 	});
+
+	const supportCards = useProjectNavigationSupportCards();
 
 	const [pendingProjectRemoval, setPendingProjectRemoval] = useState<RuntimeProjectSummary | null>(null);
 	const isProjectRemovalPending = pendingProjectRemoval !== null && removingProjectId === pendingProjectRemoval.id;
@@ -222,6 +226,18 @@ export function ProjectNavigationPanel({
 						className="absolute top-0 right-0 bottom-0 w-1.5 cursor-ew-resize z-10"
 					/>
 				)}
+				<button
+					type="button"
+					title="Add project"
+					onClick={onAddProject}
+					disabled={removingProjectId !== null}
+					className={cn(
+						"rounded-md text-xs shrink-0 border-0 cursor-pointer flex items-center justify-center bg-transparent text-text-tertiary hover:text-text-secondary hover:bg-surface-2",
+						isMobile ? "w-11 h-11" : "w-8 h-8",
+					)}
+				>
+					<Plus size={16} />
+				</button>
 				{sortedProjects.map((project) => {
 					const isCurrent = currentProjectId === project.id;
 					const letter = project.name.charAt(0).toUpperCase();
@@ -248,18 +264,6 @@ export function ProjectNavigationPanel({
 						</button>
 					);
 				})}
-				<button
-					type="button"
-					title="Add project"
-					onClick={onAddProject}
-					disabled={removingProjectId !== null}
-					className={cn(
-						"rounded-md text-xs shrink-0 border-0 cursor-pointer flex items-center justify-center bg-transparent text-text-tertiary hover:text-text-secondary hover:bg-surface-2 mt-auto",
-						isMobile ? "w-11 h-11" : "w-8 h-8",
-					)}
-				>
-					<Plus size={16} />
-				</button>
 			</aside>
 		);
 	}
@@ -347,6 +351,18 @@ export function ProjectNavigationPanel({
 
 			{activeSection === "projects" ? (
 				<>
+					{!isLoadingProjects ? (
+						<button
+							type="button"
+							className="kb-project-row mx-3 mb-1 flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md text-text-secondary hover:text-text-primary"
+							style={{ padding: "6px 8px" }}
+							onClick={onAddProject}
+							disabled={removingProjectId !== null}
+						>
+							<Plus size={14} className="shrink-0" />
+							<span className="text-sm">Add Project</span>
+						</button>
+					) : null}
 					<div
 						className="flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col gap-1"
 						style={{ padding: "4px 12px" }}
@@ -380,24 +396,20 @@ export function ProjectNavigationPanel({
 								}}
 							/>
 						))}
-
-						{!isLoadingProjects ? (
-							<button
-								type="button"
-								className="kb-project-row flex cursor-pointer items-center gap-1.5 rounded-md text-text-secondary hover:text-text-primary"
-								style={{ padding: "6px 8px" }}
-								onClick={onAddProject}
-								disabled={removingProjectId !== null}
-							>
-								<Plus size={14} className="shrink-0" />
-								<span className="text-sm">Add Project</span>
-							</button>
-						) : null}
 					</div>
-					<ShortcutsCard />
+					<ShortcutsCard
+						isDismissed={supportCards.dismissedCards.shortcuts}
+						onDismiss={() => supportCards.dismissCard("shortcuts")}
+					/>
 					<ProjectSupportFooter
+						isDismissed={supportCards.dismissedCards.betaNotice}
+						onDismiss={() => supportCards.dismissCard("betaNotice")}
 						shouldShowFeaturebaseFeedback={shouldShowFeaturebaseFeedback}
 						featurebaseFeedbackState={featurebaseFeedbackState}
+					/>
+					<RestoreSupportCardsButton
+						hiddenCardIds={supportCards.hiddenCardIds}
+						onRestore={supportCards.restoreCards}
 					/>
 				</>
 			) : (
@@ -540,113 +552,6 @@ function TerminalAgentHints(): React.ReactElement {
 					</li>
 				))}
 			</ul>
-		</div>
-	);
-}
-
-function ProjectSupportFooter({
-	shouldShowFeaturebaseFeedback,
-	featurebaseFeedbackState,
-}: {
-	shouldShowFeaturebaseFeedback: boolean;
-	featurebaseFeedbackState?: FeaturebaseFeedbackState;
-}): React.ReactElement {
-	const isOpening = featurebaseFeedbackState?.authState === "loading";
-
-	const handleAction = () => {
-		if (shouldShowFeaturebaseFeedback) {
-			void featurebaseFeedbackState?.openFeedbackWidget();
-		} else {
-			window.open(GITHUB_ISSUES_URL, "_blank");
-		}
-	};
-
-	const actionLabel = shouldShowFeaturebaseFeedback ? (isOpening ? "Opening..." : "Send feedback") : "Report issue";
-
-	return (
-		<div style={{ padding: "4px 12px 12px" }}>
-			<div className="flex items-start gap-2 rounded-md border border-border bg-surface-2 px-3 py-2.5">
-				<Info size={14} className="mt-px shrink-0 text-text-tertiary" />
-				<div className="flex flex-col gap-1.5">
-					<p className="m-0 text-xs text-text-secondary">
-						Kanban is in beta. Help us improve by sharing your experience.
-					</p>
-					<button
-						type="button"
-						className="m-0 flex cursor-pointer items-center gap-1 self-start border-none bg-transparent p-0 text-xs font-semibold text-text-secondary hover:text-text-primary active:text-text-tertiary disabled:cursor-default disabled:opacity-50"
-						disabled={shouldShowFeaturebaseFeedback && isOpening}
-						onClick={handleAction}
-					>
-						{actionLabel} {!isOpening && <ExternalLink size={11} />}
-					</button>
-				</div>
-			</div>
-		</div>
-	);
-}
-
-const MOD = isMacPlatform ? "⌘" : modifierKeyLabel;
-const ALT = isMacPlatform ? "⌥" : "Alt";
-
-const ESSENTIAL_SHORTCUTS = [
-	{ keys: ["C"], label: "New task" },
-	{ keys: [MOD, "B"], label: "Start backlog tasks" },
-	{ keys: [MOD, "Shift", "S"], label: "Settings" },
-	{ keys: ["Click", MOD], label: "Hold to link tasks" },
-	{ keys: [MOD, "G"], label: "Toggle git view" },
-	{ keys: [MOD, "J"], label: "Toggle terminal" },
-];
-
-const MORE_SHORTCUTS = [
-	{ keys: [MOD, "Shift", "A"], label: "Toggle plan / act" },
-	{ keys: [ALT, "Shift", "Enter"], label: "Start and open task" },
-	{ keys: [MOD, "M"], label: "Expand terminal" },
-	{ keys: ["Esc"], label: "Close / back" },
-];
-
-function ShortcutHint({ keys, label }: { keys: string[]; label: string }): React.ReactElement {
-	return (
-		<div className="flex justify-between items-center py-px">
-			<span className="text-text-tertiary text-xs">{label}</span>
-			<span className="inline-flex items-center gap-0.5">
-				{keys.map((key, i) => (
-					<Kbd key={`${key}-${i}`}>{key}</Kbd>
-				))}
-			</span>
-		</div>
-	);
-}
-
-function ShortcutsCard(): React.ReactElement {
-	const [expanded, setExpanded] = useState(false);
-
-	return (
-		<div style={{ padding: "8px 12px" }}>
-			<div style={{ padding: "0 8px" }}>
-				<div className="flex flex-col gap-0.5">
-					{ESSENTIAL_SHORTCUTS.map((s) => (
-						<ShortcutHint key={s.label} keys={s.keys} label={s.label} />
-					))}
-				</div>
-				<Collapsible.Root open={expanded} onOpenChange={setExpanded}>
-					<Collapsible.Content>
-						<div className="flex flex-col gap-0.5">
-							{MORE_SHORTCUTS.map((s) => (
-								<ShortcutHint key={s.label} keys={s.keys} label={s.label} />
-							))}
-						</div>
-					</Collapsible.Content>
-					<Collapsible.Trigger asChild>
-						<button
-							type="button"
-							className="flex items-center gap-1 mt-1.5 text-xs text-text-tertiary hover:text-text-secondary cursor-pointer bg-transparent border-none p-0"
-						>
-							{expanded ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
-							{expanded ? "Less" : "All shortcuts"}
-						</button>
-					</Collapsible.Trigger>
-				</Collapsible.Root>
-			</div>
 		</div>
 	);
 }
