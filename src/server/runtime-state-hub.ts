@@ -25,6 +25,9 @@ import { createWorkspaceMetadataMonitor } from "./workspace-metadata-monitor";
 import type { ResolvedWorkspaceStreamTarget, WorkspaceRegistry } from "./workspace-registry";
 
 const TASK_SESSION_STREAM_BATCH_MS = 150;
+// Chat deltas mutate the same message id while streaming; coalescing them keeps
+// websocket frames and client re-renders bounded without changing semantics.
+const TASK_CHAT_STREAM_BATCH_MS = 60;
 
 export interface DisposeRuntimeStateWorkspaceOptions {
 	disconnectClients?: boolean;
@@ -67,6 +70,8 @@ export function createRuntimeStateHub(deps: CreateRuntimeStateHubDependencies): 
 	const clinePreviousSummaryByWorkspaceId = new Map<string, Map<string, RuntimeTaskSessionSummary>>();
 	const pendingTaskSessionSummariesByWorkspaceId = new Map<string, Map<string, RuntimeTaskSessionSummary>>();
 	const taskSessionBroadcastTimersByWorkspaceId = new Map<string, NodeJS.Timeout>();
+	const taskChatBroadcastTimersByWorkspaceId = new Map<string, NodeJS.Timeout>();
+	const pendingTaskChatMessagesByWorkspaceId = new Map<string, Map<string, Map<string, ClineTaskMessage>>>();
 	const runtimeStateClientsByWorkspaceId = new Map<string, Set<WebSocket>>();
 	const runtimeStateClients = new Set<WebSocket>();
 	const runtimeStateWorkspaceIdByClient = new Map<WebSocket, string>();
@@ -182,23 +187,56 @@ export function createRuntimeStateHub(deps: CreateRuntimeStateHubDependencies): 
 		taskSessionBroadcastTimersByWorkspaceId.set(workspaceId, timer);
 	};
 
+	const flushTaskChatMessages = (workspaceId: string) => {
+		const pendingByTaskId = pendingTaskChatMessagesByWorkspaceId.get(workspaceId);
+		if (!pendingByTaskId || pendingByTaskId.size === 0) {
+			return;
+		}
+		pendingTaskChatMessagesByWorkspaceId.delete(workspaceId);
+		const runtimeClients = runtimeStateClientsByWorkspaceId.get(workspaceId);
+		if (!runtimeClients || runtimeClients.size === 0) {
+			return;
+		}
+		for (const [taskId, messagesById] of pendingByTaskId) {
+			for (const message of messagesById.values()) {
+				const payload: RuntimeStateStreamTaskChatMessage = {
+					type: "task_chat_message",
+					workspaceId,
+					taskId,
+					message,
+				};
+				for (const client of runtimeClients) {
+					sendRuntimeStateMessage(client, payload);
+				}
+			}
+		}
+	};
+
 	const broadcastTaskChatMessage = (workspaceId: string, taskId: string, message: ClineTaskMessage) => {
 		const runtimeClients = runtimeStateClientsByWorkspaceId.get(workspaceId);
 		if (!runtimeClients || runtimeClients.size === 0) {
 			return;
 		}
-		const payload: RuntimeStateStreamTaskChatMessage = {
-			type: "task_chat_message",
-			workspaceId,
-			taskId,
-			message,
-		};
-		for (const client of runtimeClients) {
-			sendRuntimeStateMessage(client, payload);
+		const pendingByTaskId =
+			pendingTaskChatMessagesByWorkspaceId.get(workspaceId) ?? new Map<string, Map<string, ClineTaskMessage>>();
+		const messagesById = pendingByTaskId.get(taskId) ?? new Map<string, ClineTaskMessage>();
+		messagesById.set(message.id, message);
+		pendingByTaskId.set(taskId, messagesById);
+		pendingTaskChatMessagesByWorkspaceId.set(workspaceId, pendingByTaskId);
+		if (taskChatBroadcastTimersByWorkspaceId.has(workspaceId)) {
+			return;
 		}
+		const timer = setTimeout(() => {
+			taskChatBroadcastTimersByWorkspaceId.delete(workspaceId);
+			flushTaskChatMessages(workspaceId);
+		}, TASK_CHAT_STREAM_BATCH_MS);
+		timer.unref();
+		taskChatBroadcastTimersByWorkspaceId.set(workspaceId, timer);
 	};
 
 	const broadcastTaskChatCleared = (workspaceId: string, taskId: string) => {
+		// Drop any frames buffered before the clear so they cannot reappear after it.
+		pendingTaskChatMessagesByWorkspaceId.get(workspaceId)?.delete(taskId);
 		const runtimeClients = runtimeStateClientsByWorkspaceId.get(workspaceId);
 		if (!runtimeClients || runtimeClients.size === 0) {
 			return;
@@ -220,6 +258,15 @@ export function createRuntimeStateHub(deps: CreateRuntimeStateHubDependencies): 
 		}
 		taskSessionBroadcastTimersByWorkspaceId.delete(workspaceId);
 		pendingTaskSessionSummariesByWorkspaceId.delete(workspaceId);
+	};
+
+	const disposeTaskChatBroadcast = (workspaceId: string) => {
+		const timer = taskChatBroadcastTimersByWorkspaceId.get(workspaceId);
+		if (timer) {
+			clearTimeout(timer);
+		}
+		taskChatBroadcastTimersByWorkspaceId.delete(workspaceId);
+		pendingTaskChatMessagesByWorkspaceId.delete(workspaceId);
 	};
 
 	const cleanupRuntimeStateClient = (client: WebSocket) => {
@@ -268,6 +315,7 @@ export function createRuntimeStateHub(deps: CreateRuntimeStateHubDependencies): 
 		}
 		clineMessageUnsubscribeByWorkspaceId.delete(workspaceId);
 		disposeTaskSessionSummaryBroadcast(workspaceId);
+		disposeTaskChatBroadcast(workspaceId);
 		workspaceMetadataMonitor.disposeWorkspace(workspaceId);
 
 		if (!options?.disconnectClients) {
@@ -558,6 +606,11 @@ export function createRuntimeStateHub(deps: CreateRuntimeStateHubDependencies): 
 			}
 			taskSessionBroadcastTimersByWorkspaceId.clear();
 			pendingTaskSessionSummariesByWorkspaceId.clear();
+			for (const timer of taskChatBroadcastTimersByWorkspaceId.values()) {
+				clearTimeout(timer);
+			}
+			taskChatBroadcastTimersByWorkspaceId.clear();
+			pendingTaskChatMessagesByWorkspaceId.clear();
 			for (const unsubscribe of terminalSummaryUnsubscribeByWorkspaceId.values()) {
 				try {
 					unsubscribe();

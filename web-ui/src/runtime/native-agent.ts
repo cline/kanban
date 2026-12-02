@@ -3,8 +3,6 @@ import type {
 	RuntimeAgentId,
 	RuntimeClineProviderSettings,
 	RuntimeConfigResponse,
-	RuntimeStateStreamTaskChatMessage,
-	RuntimeTaskChatMessage,
 } from "@/runtime/types";
 
 export function isNativeClineAgentSelected(agentId: RuntimeAgentId | null | undefined): boolean {
@@ -95,22 +93,3 @@ export function getTaskAgentNavbarHint(
 	return "No agent configured";
 }
 
-export function selectLatestTaskChatMessageForTask(
-	taskId: string | null | undefined,
-	latestTaskChatMessage: RuntimeStateStreamTaskChatMessage | null,
-): RuntimeTaskChatMessage | null {
-	if (!taskId || !latestTaskChatMessage || latestTaskChatMessage.taskId !== taskId) {
-		return null;
-	}
-	return latestTaskChatMessage.message;
-}
-
-export function selectTaskChatMessagesForTask(
-	taskId: string | null | undefined,
-	taskChatMessagesByTaskId: Record<string, RuntimeTaskChatMessage[]>,
-): RuntimeTaskChatMessage[] | null {
-	if (!taskId) {
-		return null;
-	}
-	return taskChatMessagesByTaskId[taskId] ?? null;
-}

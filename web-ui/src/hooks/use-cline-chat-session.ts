@@ -3,6 +3,10 @@
 // switches so chat surfaces can stay reactive without duplicating logic.
 import { useCallback, useEffect, useState } from "react";
 import type { ClineChatActionResult } from "@/hooks/use-cline-chat-runtime-actions";
+import {
+	mergeTaskChatMessages,
+	upsertTaskChatMessage,
+} from "@/runtime/task-chat-messages";
 import type { RuntimeTaskChatMessage, RuntimeTaskImage, RuntimeTaskSessionMode } from "@/runtime/types";
 
 export type ClineChatMessage = RuntimeTaskChatMessage;
@@ -30,33 +34,6 @@ interface UseClineChatSessionResult {
 		options?: { mode?: RuntimeTaskSessionMode; images?: RuntimeTaskImage[] },
 	) => Promise<boolean>;
 	cancelTurn: () => Promise<boolean>;
-}
-
-function areMessagesEqual(left: ClineChatMessage, right: ClineChatMessage): boolean {
-	return (
-		left.content === right.content &&
-		left.role === right.role &&
-		left.createdAt === right.createdAt &&
-		JSON.stringify(left.meta ?? null) === JSON.stringify(right.meta ?? null)
-	);
-}
-
-function upsertMessage(currentMessages: ClineChatMessage[], nextMessage: ClineChatMessage): ClineChatMessage[] {
-	const existingIndex = currentMessages.findIndex((message) => message.id === nextMessage.id);
-	if (existingIndex < 0) {
-		return [...currentMessages, nextMessage];
-	}
-	const existingMessage = currentMessages[existingIndex];
-	if (!existingMessage || areMessagesEqual(existingMessage, nextMessage)) {
-		return currentMessages;
-	}
-	const nextMessages = [...currentMessages];
-	nextMessages[existingIndex] = nextMessage;
-	return nextMessages;
-}
-
-function mergeMessages(baseMessages: ClineChatMessage[], additionalMessages: ClineChatMessage[]): ClineChatMessage[] {
-	return additionalMessages.reduce((nextMessages, message) => upsertMessage(nextMessages, message), [...baseMessages]);
 }
 
 export function useClineChatSession({
@@ -91,7 +68,7 @@ export function useClineChatSession({
 				if (cancelled) {
 					return;
 				}
-				setMessages((currentMessages) => mergeMessages(loadedMessages ?? [], currentMessages));
+				setMessages((currentMessages) => mergeTaskChatMessages(loadedMessages ?? [], currentMessages));
 			})
 			.catch((loadError) => {
 				if (cancelled) {
@@ -118,14 +95,14 @@ export function useClineChatSession({
 			setMessages([]);
 			return;
 		}
-		setMessages((currentMessages) => mergeMessages(currentMessages, incomingMessages));
+		setMessages((currentMessages) => mergeTaskChatMessages(currentMessages, incomingMessages));
 	}, [incomingMessages]);
 
 	useEffect(() => {
 		if (!incomingMessage) {
 			return;
 		}
-		setMessages((currentMessages) => upsertMessage(currentMessages, incomingMessage));
+		setMessages((currentMessages) => upsertTaskChatMessage(currentMessages, incomingMessage));
 	}, [incomingMessage]);
 
 	const cancelTurn = useCallback(async (): Promise<boolean> => {
@@ -175,7 +152,7 @@ export function useClineChatSession({
 				}
 				const sentMessage = result.chatMessage ?? null;
 				if (sentMessage) {
-					setMessages((currentMessages) => upsertMessage(currentMessages, sentMessage));
+					setMessages((currentMessages) => upsertTaskChatMessage(currentMessages, sentMessage));
 				} else if (onLoadMessages) {
 					const loadedMessages = await onLoadMessages(taskId);
 					setMessages(loadedMessages ?? []);

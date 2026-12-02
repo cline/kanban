@@ -5,10 +5,8 @@ import {
 	isClineProviderAuthenticated,
 	isNativeClineAgentSelected,
 	isTaskAgentSetupSatisfied,
-	selectLatestTaskChatMessageForTask,
-	selectTaskChatMessagesForTask,
 } from "@/runtime/native-agent";
-import type { RuntimeConfigResponse, RuntimeStateStreamTaskChatMessage } from "@/runtime/types";
+import type { RuntimeConfigResponse } from "@/runtime/types";
 
 function createRuntimeConfigResponse(
 	selectedAgentId: RuntimeConfigResponse["selectedAgentId"],
@@ -63,21 +61,6 @@ function createRuntimeConfigResponse(
 	return {
 		...nextConfig,
 		...overrides,
-	};
-}
-
-function createLatestTaskChatMessage(taskId: string): RuntimeStateStreamTaskChatMessage {
-	return {
-		type: "task_chat_message",
-		workspaceId: "workspace-1",
-		taskId,
-		message: {
-			id: "message-1",
-			role: "assistant",
-			content: "Hello",
-			createdAt: Date.now(),
-			meta: null,
-		},
 	};
 }
 
@@ -237,23 +220,5 @@ describe("native-agent helpers", () => {
 			},
 		];
 		expect(isTaskAgentSetupSatisfied(config)).toBe(false);
-	});
-
-	it("selects the latest incoming chat message only for the matching task", () => {
-		const messageEvent = createLatestTaskChatMessage("task-1");
-		expect(selectLatestTaskChatMessageForTask("task-1", messageEvent)).toEqual(messageEvent.message);
-		expect(selectLatestTaskChatMessageForTask("task-2", messageEvent)).toBeNull();
-		expect(selectLatestTaskChatMessageForTask(null, messageEvent)).toBeNull();
-	});
-
-	it("selects the streamed task chat transcript for the matching task", () => {
-		const messageEvent = createLatestTaskChatMessage("task-1");
-		expect(
-			selectTaskChatMessagesForTask("task-1", {
-				"task-1": [messageEvent.message],
-			}),
-		).toEqual([messageEvent.message]);
-		expect(selectTaskChatMessagesForTask("task-2", { "task-1": [messageEvent.message] })).toBeNull();
-		expect(selectTaskChatMessagesForTask(null, { "task-1": [messageEvent.message] })).toBeNull();
 	});
 });

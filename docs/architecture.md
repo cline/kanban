@@ -226,6 +226,8 @@ The integration layer exists so the rest of Kanban does not need to understand t
 
 This is important because Kanban is not designed around browser polling. The runtime is long-lived and streams state outward.
 
+Chat messages are different from session summaries: while a message is streaming, the same message id is updated repeatedly. The hub therefore coalesces `task_chat_message` frames on a short timer and the browser batches incoming deltas before notifying React. Keeping streamed chat out of the top-level runtime-state reducer also means chat deltas do not re-render the whole application.
+
 ## Frontend Architecture
 
 The frontend is also easier to navigate if you think in responsibilities instead of folders.
@@ -283,7 +285,7 @@ The useful way to think about each module is:
 | `sdk-runtime-boundary.ts` | the only place that should import SDK session-host and persisted-session APIs directly | same reason, but for runtime behavior |
 | `cline-provider-service.ts` | Kanban-facing service for provider settings, model catalog loading, OAuth login, and launch config resolution | keeps auth and provider policy out of `runtime-api.ts` and the UI |
 | `cline-session-runtime.ts` | owns the live SDK session host plus task id to session id bindings | maps Kanban tasks onto SDK sessions |
-| `cline-message-repository.ts` | stores the Kanban-side view of Cline chat state and hydrates history from SDK persistence | gives the rest of the backend one consistent chat repository shape |
+| `cline-message-repository.ts` | disposable in-memory chat cache that hydrates history from SDK persistence and bounds retention (LRU hydrated tasks, trimmed idle entries) | gives the rest of the backend one consistent chat repository shape without unbounded memory growth |
 | `cline-event-adapter.ts` | translates raw SDK events into Kanban mutations | isolates protocol-specific event handling |
 | `cline-session-state.ts` | pure state helpers for messages and summaries | keeps low-level mutation logic reusable and testable |
 | `cline-task-session-service.ts` | the task-oriented facade used by the rest of the backend | gives runtime-api.ts one place to talk to for Cline session work |

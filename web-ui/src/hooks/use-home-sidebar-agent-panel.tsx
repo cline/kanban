@@ -12,15 +12,13 @@ import { selectNewestTaskSessionSummary } from "@/hooks/home-sidebar-agent-panel
 import { useClineChatRuntimeActions } from "@/hooks/use-cline-chat-runtime-actions";
 import { useHomeAgentSession } from "@/hooks/use-home-agent-session";
 import { useIsMobile } from "@/hooks/use-is-mobile";
-import { selectLatestTaskChatMessageForTask } from "@/runtime/native-agent";
 import { getRuntimeTrpcClient } from "@/runtime/trpc-client";
 import type {
 	RuntimeConfigResponse,
 	RuntimeGitRepositoryInfo,
-	RuntimeStateStreamTaskChatMessage,
-	RuntimeTaskChatMessage,
 	RuntimeTaskSessionSummary,
 } from "@/runtime/types";
+import { useTaskChatStream } from "@/stores/chat-message-store";
 import { useTerminalThemeColors } from "@/terminal/theme-colors";
 
 interface UseHomeSidebarAgentPanelInput {
@@ -30,8 +28,6 @@ interface UseHomeSidebarAgentPanelInput {
 	clineSessionContextVersion: number;
 	taskSessions: Record<string, RuntimeTaskSessionSummary>;
 	workspaceGit: RuntimeGitRepositoryInfo | null;
-	latestTaskChatMessage: RuntimeStateStreamTaskChatMessage | null;
-	taskChatMessagesByTaskId: Record<string, RuntimeTaskChatMessage[]>;
 }
 
 async function stopHomeSidebarTaskSession(workspaceId: string, taskId: string): Promise<void> {
@@ -51,8 +47,6 @@ export function useHomeSidebarAgentPanel({
 	clineSessionContextVersion,
 	taskSessions,
 	workspaceGit,
-	latestTaskChatMessage,
-	taskChatMessagesByTaskId,
 }: UseHomeSidebarAgentPanelInput): ReactElement | null {
 	const isMobile = useIsMobile();
 	const terminalThemeColors = useTerminalThemeColors();
@@ -89,6 +83,7 @@ export function useHomeSidebarAgentPanel({
 		setSessionSummaries,
 		upsertSessionSummary,
 	});
+	const homeChatStream = useTaskChatStream(panelMode === "chat" ? taskId : null);
 	const currentTaskIdRef = useRef<string | null>(null);
 
 	useEffect(() => {
@@ -110,8 +105,6 @@ export function useHomeSidebarAgentPanel({
 	}, [runtimeProjectConfig]);
 
 	const homeAgentPanelSummary = taskId ? (effectiveSessionSummaries[taskId] ?? null) : null;
-	const homeTaskChatMessages = taskId ? (taskChatMessagesByTaskId[taskId] ?? null) : null;
-	const latestHomeTaskChatMessage = selectLatestTaskChatMessageForTask(taskId, latestTaskChatMessage);
 
 	const handleSendHomeClineChatMessage = useCallback(
 		async (messageTaskId: string, text: string, options?: { mode?: "act" | "plan" }) => {
@@ -164,8 +157,7 @@ export function useHomeSidebarAgentPanel({
 				onSendMessage={handleSendHomeClineChatMessage}
 				onCancelTurn={handleCancelHomeClineChatTurn}
 				onLoadMessages={handleLoadHomeClineChatMessages}
-				incomingMessage={latestHomeTaskChatMessage}
-				incomingMessages={homeTaskChatMessages}
+				incomingMessages={homeChatStream.messages}
 				composerPlaceholder="Ask Cline to add, edit, start, or link tasks"
 			/>
 		);

@@ -4,8 +4,11 @@ import { useLayoutResetEffect } from "@/resize/layout-customizations";
 import { clampBetween } from "@/resize/resize-persistence";
 import {
 	getResizePreferenceDefaultValue,
+	loadBooleanResizePreference,
 	loadResizePreference,
+	persistBooleanResizePreference,
 	persistResizePreference,
+	type ResizeBooleanPreference,
 	type ResizeNumberPreference,
 } from "@/resize/resize-preferences";
 import { LocalStorageKey } from "@/storage/local-storage-store";
@@ -34,10 +37,17 @@ const EXPANDED_DIFF_FILE_TREE_RATIO_PREFERENCE: ResizeNumberPreference = {
 	normalize: (value) => clampBetween(value, 0.12, 0.6),
 };
 
+const CHANGES_PANE_HIDDEN_PREFERENCE: ResizeBooleanPreference = {
+	key: LocalStorageKey.DetailChangesPaneHidden,
+	defaultValue: false,
+};
+
 export function useCardDetailLayout({ isDiffExpanded }: { isDiffExpanded: boolean }): {
 	agentPanelRatio: number;
 	detailDiffFileTreeRatio: number;
+	isChangesPaneHidden: boolean;
 	setAgentPanelRatio: (ratio: number) => void;
+	setChangesPaneHidden: (hidden: boolean) => void;
 	setDetailDiffFileTreeRatio: (ratio: number) => void;
 	setTaskCardsPanelRatio: (ratio: number) => void;
 	taskCardsPanelRatio: number;
@@ -52,6 +62,9 @@ export function useCardDetailLayout({ isDiffExpanded }: { isDiffExpanded: boolea
 	const [expandedDetailDiffFileTreeRatio, setExpandedDetailDiffFileTreeRatioState] = useState(() =>
 		loadResizePreference(EXPANDED_DIFF_FILE_TREE_RATIO_PREFERENCE),
 	);
+	const [isChangesPaneHidden, setIsChangesPaneHiddenState] = useState(() =>
+		loadBooleanResizePreference(CHANGES_PANE_HIDDEN_PREFERENCE),
+	);
 
 	const setTaskCardsPanelRatio = useCallback((ratio: number) => {
 		setTaskCardsPanelRatioState(persistResizePreference(TASK_CARDS_RATIO_PREFERENCE, ratio));
@@ -59,6 +72,10 @@ export function useCardDetailLayout({ isDiffExpanded }: { isDiffExpanded: boolea
 
 	const setAgentPanelRatio = useCallback((ratio: number) => {
 		setAgentPanelRatioState(persistResizePreference(AGENT_RATIO_PREFERENCE, ratio));
+	}, []);
+
+	const setChangesPaneHidden = useCallback((hidden: boolean) => {
+		setIsChangesPaneHiddenState(persistBooleanResizePreference(CHANGES_PANE_HIDDEN_PREFERENCE, hidden));
 	}, []);
 
 	const setDetailDiffFileTreeRatio = useCallback(
@@ -85,6 +102,7 @@ export function useCardDetailLayout({ isDiffExpanded }: { isDiffExpanded: boolea
 		setExpandedDetailDiffFileTreeRatioState(
 			getResizePreferenceDefaultValue(EXPANDED_DIFF_FILE_TREE_RATIO_PREFERENCE),
 		);
+		setIsChangesPaneHiddenState(CHANGES_PANE_HIDDEN_PREFERENCE.defaultValue);
 	});
 
 	return {
@@ -92,6 +110,8 @@ export function useCardDetailLayout({ isDiffExpanded }: { isDiffExpanded: boolea
 		setTaskCardsPanelRatio,
 		agentPanelRatio,
 		setAgentPanelRatio,
+		isChangesPaneHidden,
+		setChangesPaneHidden,
 		detailDiffFileTreeRatio: isDiffExpanded ? expandedDetailDiffFileTreeRatio : collapsedDetailDiffFileTreeRatio,
 		setDetailDiffFileTreeRatio,
 	};
