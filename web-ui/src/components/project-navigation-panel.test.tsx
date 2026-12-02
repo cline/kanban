@@ -211,6 +211,77 @@ describe("ProjectNavigationPanel width persistence", () => {
 		expect(container.textContent).not.toContain("Report issue");
 	});
 
+	it("dismisses the beta notice and persists the dismissal", () => {
+		renderPanel();
+		expect(container.textContent).toContain("Kanban is in beta.");
+
+		const dismissButton = container.querySelector('[aria-label="Dismiss beta notice"]') as HTMLButtonElement;
+		expect(dismissButton).not.toBeNull();
+		act(() => {
+			dismissButton.click();
+		});
+
+		expect(container.textContent).not.toContain("Kanban is in beta.");
+		expect(localStorage.getItem(LocalStorageKey.BetaNoticeDismissed)).toBe("true");
+	});
+
+	it("dismisses the keyboard shortcuts card and persists the dismissal", () => {
+		renderPanel();
+
+		const dismissButton = container.querySelector('[aria-label="Dismiss keyboard shortcuts"]') as HTMLButtonElement;
+		expect(dismissButton).not.toBeNull();
+		act(() => {
+			dismissButton.click();
+		});
+
+		expect(container.querySelector('[aria-label="Dismiss keyboard shortcuts"]')).toBeNull();
+		expect(localStorage.getItem(LocalStorageKey.ShortcutsCardDismissed)).toBe("true");
+	});
+
+	it("renders the add project action above the project list", () => {
+		renderPanel();
+
+		const addProjectButton = getButtonByText(container, "Add Project");
+		const projectRow = container.querySelector('[role="button"][tabindex="0"]');
+		expect(projectRow).not.toBeNull();
+		expect(
+			addProjectButton.compareDocumentPosition(projectRow as Node) & Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBeTruthy();
+		// It lives above the scrollable list instead of being its last row.
+		expect(addProjectButton.closest(".overflow-y-auto")).toBeNull();
+	});
+
+	it("restores the dismissed beta notice and shortcuts cards from the sidebar bottom", () => {
+		renderPanel();
+		expect(container.querySelector('[aria-label="Show hidden sidebar cards"]')).toBeNull();
+
+		const betaDismissButton = container.querySelector('[aria-label="Dismiss beta notice"]') as HTMLButtonElement;
+		act(() => {
+			betaDismissButton.click();
+		});
+		const shortcutsDismissButton = container.querySelector(
+			'[aria-label="Dismiss keyboard shortcuts"]',
+		) as HTMLButtonElement;
+		act(() => {
+			shortcutsDismissButton.click();
+		});
+
+		expect(container.textContent).not.toContain("Kanban is in beta.");
+		const restoreButton = container.querySelector('[aria-label="Show hidden sidebar cards"]') as HTMLButtonElement;
+		expect(restoreButton).not.toBeNull();
+		expect(restoreButton.textContent).toContain("Show beta notice & shortcuts");
+
+		act(() => {
+			restoreButton.click();
+		});
+
+		expect(container.textContent).toContain("Kanban is in beta.");
+		expect(container.querySelector('[aria-label="Dismiss keyboard shortcuts"]')).not.toBeNull();
+		expect(localStorage.getItem(LocalStorageKey.BetaNoticeDismissed)).toBeNull();
+		expect(localStorage.getItem(LocalStorageKey.ShortcutsCardDismissed)).toBeNull();
+		expect(container.querySelector('[aria-label="Show hidden sidebar cards"]')).toBeNull();
+	});
+
 	it("persists terminal tips dismissal", () => {
 		renderPanel({
 			activeSection: "agent",

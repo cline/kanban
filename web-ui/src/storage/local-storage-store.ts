@@ -3,6 +3,8 @@ export enum LocalStorageKey {
 	TaskAutoReviewEnabled = "kanban.task-auto-review-enabled",
 	TaskAutoReviewMode = "kanban.task-auto-review-mode",
 	AgentTipsDismissed = "kanban.agent-tips-dismissed",
+	BetaNoticeDismissed = "kanban.beta-notice-dismissed",
+	ShortcutsCardDismissed = "kanban.shortcuts-card-dismissed",
 	TaskCreatePrimaryStartAction = "kanban.task-create-primary-start-action",
 	BottomTerminalPaneHeight = "kanban.bottom-terminal-pane-height",
 	DetailAgentPanelRatio = "kanban.detail-agent-panel-ratio",
