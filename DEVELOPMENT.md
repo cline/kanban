@@ -70,6 +70,20 @@ The repo includes `.vscode/launch.json` with two configurations:
 Shutdown cleanup flags:
 
 - `--skip-shutdown-cleanup`: do not move sessions to trash or delete task worktrees on shutdown
+- `--shutdown-timeout <ms>`: how long Ctrl+C cleanup may run before Kanban force-exits (default: `120000`)
+- `KANBAN_SHUTDOWN_TIMEOUT_MS`: environment equivalent of `--shutdown-timeout`, handy when your boards
+  live in large repos where worktree cleanup is slow
+
+The shutdown budget is a wall-clock watchdog, not an inactivity timer: it starts counting the moment
+the signal arrives and covers the whole cleanup sequence (stopping terminal sessions, persisting
+interrupted cards, deleting task worktrees, disposing the Cline runtime, closing the HTTP/WebSocket
+servers). Pressing Ctrl+C a second time still force-exits immediately.
+
+If cleanup is being cut short, the forced-exit message names the budget it used
+(`Forced exit after shutdown timeout (120000ms)`). Raise it for one run with
+`kanban --shutdown-timeout 180000`, or export `KANBAN_SHUTDOWN_TIMEOUT_MS=180000` to keep it.
+Launchers that wrap the runtime enforce their own caps around that budget: the desktop shell
+force-kills its child after 30s, and `npm run dogfood` SIGKILLs after 150s.
 
 ## Build and run packaged CLI
 

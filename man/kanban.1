@@ -30,6 +30,13 @@ Bind to a specific local port or pick the first available port starting at 3484.
 .B --no-open
 Do not open the browser automatically.
 .TP
+.B --skip-shutdown-cleanup
+Do not interrupt sessions or delete task worktrees during shutdown cleanup.
+.TP
+.B --shutdown-timeout <ms>
+How long Ctrl+C cleanup may run before a forced exit (default: 120000). The same budget can be set
+with the KANBAN_SHUTDOWN_TIMEOUT_MS environment variable.
+.TP
 .B --help, -h
 Show help text and exit.
 .TP
