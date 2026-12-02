@@ -27,7 +27,10 @@ interface RuntimeOrchestratorEventMap {
 const DEFAULT_ATTACHED_PROBE_INTERVAL_MS = 500;
 const DEFAULT_ATTACHED_PROBE_FAILURE_THRESHOLD = 2;
 const DEFAULT_RECOVERY_PROBE_INTERVAL_MS = 2_000;
-const DEFAULT_CHILD_SHUTDOWN_TIMEOUT_MS = 5_000;
+// The child's own Ctrl+C cleanup budget defaults to 120s (KANBAN_SHUTDOWN_TIMEOUT_MS /
+// --shutdown-timeout). Quitting the desktop shell still has to feel responsive, so the
+// parent force-kills well before that and lets the child's cleanup finish best-effort.
+const DEFAULT_CHILD_SHUTDOWN_TIMEOUT_MS = 30_000;
 const POWER_SAVE_BLOCKER_INACTIVE = -1;
 
 /**

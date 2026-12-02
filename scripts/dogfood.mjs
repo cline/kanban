@@ -16,6 +16,11 @@ const npmBinary = process.platform === "win32" ? "npm.cmd" : "npm";
 // the OS temp directory. If the recorded owner PID is no longer alive, the lock
 // is treated as stale and recovered so the next run can become owner.
 const cleanupOwnerLockPath = resolve(tmpdir(), "kanban-dogfood-cleanup-owner.lock");
+// Last-resort SIGKILL fallback when the runtime ignores a forwarded shutdown
+// signal. Kanban's own Ctrl+C cleanup budget defaults to 120s
+// (KANBAN_SHUTDOWN_TIMEOUT_MS / --shutdown-timeout), so this has to sit above
+// it or the wrapper would kill a runtime that is still cleaning up normally.
+const FORCE_KILL_TIMEOUT_MS = 150_000;
 
 function printHelp() {
 	console.log(
@@ -322,7 +327,7 @@ function runRuntimeCommand(command, args, spawnOptions = {}) {
 			sendSignalToChild(signal);
 			forceKillTimer = setTimeout(() => {
 				sendSignalToChild("SIGKILL");
-			}, 10_000);
+			}, FORCE_KILL_TIMEOUT_MS);
 		};
 
 		const onSigint = () => {

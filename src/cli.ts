@@ -30,6 +30,7 @@ import {
 	setKanbanRuntimePort,
 	setKanbanRuntimeTls,
 } from "./core/runtime-endpoint";
+import { DEFAULT_SHUTDOWN_TIMEOUT_MS, parseShutdownTimeoutMs, resolveShutdownTimeoutMs } from "./core/shutdown-timeout";
 import { disablePasscode, generateInternalToken, generatePasscode } from "./security/passcode-manager";
 import { terminateProcessForTimeout } from "./server/process-termination";
 import type { RuntimeStateHub } from "./server/runtime-state-hub";
@@ -42,6 +43,7 @@ interface CliOptions {
 	skipShutdownCleanup: boolean;
 	host: string | null;
 	port: { mode: "fixed"; value: number } | { mode: "auto" } | null;
+	shutdownTimeoutMs: number | null;
 	https: boolean;
 	cert: string | null;
 	key: string | null;
@@ -65,11 +67,16 @@ function parseCliPortValue(rawValue: string): { mode: "fixed"; value: number } |
 	}
 }
 
+function parseCliShutdownTimeoutValue(rawValue: string): number {
+	return parseShutdownTimeoutMs(rawValue, "--shutdown-timeout");
+}
+
 interface RootCommandOptions {
 	host?: string;
 	port?: { mode: "fixed"; value: number } | { mode: "auto" };
 	open?: boolean;
 	skipShutdownCleanup?: boolean;
+	shutdownTimeout?: number;
 	update?: boolean;
 	https?: boolean;
 	cert?: string;
@@ -93,7 +100,7 @@ interface ShutdownIndicator {
  */
 function shouldAutoOpenBrowserTabForInvocation(argv: string[]): boolean {
 	const launchFlags = new Set(["--open", "--no-open", "--skip-shutdown-cleanup", "--https", "--no-passcode"]);
-	const launchOptionsWithValues = new Set(["--host", "--port", "--agent", "--cert", "--key"]);
+	const launchOptionsWithValues = new Set(["--host", "--port", "--agent", "--cert", "--key", "--shutdown-timeout"]);
 
 	for (let index = 0; index < argv.length; index += 1) {
 		const arg = argv[index];
@@ -543,6 +550,10 @@ async function runMainCommand(options: CliOptions, shouldAutoOpenBrowser: boolea
 		console.log(`Binding to host ${options.host}.`);
 	}
 
+	// Resolve the shutdown budget before the server starts so a malformed env
+	// value fails fast instead of surfacing halfway through Ctrl+C cleanup.
+	const shutdownTimeoutMs = resolveShutdownTimeoutMs({ flagMs: options.shutdownTimeoutMs });
+
 	const [{ openInBrowser }, { autoUpdateOnStartup, runPendingAutoUpdateOnShutdown }] = await Promise.all([
 		import("./server/browser.js"),
 		import("./update/update.js"),
@@ -624,7 +635,7 @@ async function runMainCommand(options: CliOptions, shouldAutoOpenBrowser: boolea
 
 	installGracefulShutdownHandlers({
 		process,
-		delayMs: 10000,
+		delayMs: shutdownTimeoutMs,
 		exit: (code) => {
 			process.exit(code);
 		},
@@ -649,7 +660,9 @@ async function runMainCommand(options: CliOptions, shouldAutoOpenBrowser: boolea
 		},
 		onTimeout: (delayMs) => {
 			shutdownIndicator.stop("interrupted");
-			console.error(`Forced exit after shutdown timeout (${delayMs}ms).`);
+			console.error(
+				`Forced exit after shutdown timeout (${delayMs}ms). Raise the budget with --shutdown-timeout <ms> or KANBAN_SHUTDOWN_TIMEOUT_MS.`,
+			);
 		},
 		onSecondSignal: (signal) => {
 			shutdownIndicator.stop("interrupted");
@@ -683,6 +696,11 @@ function createProgram(invocationArgs: string[]): Command {
 		.option("--port <number|auto>", "Runtime port (1-65535) or auto.", parseCliPortValue)
 		.option("--no-open", "Do not open browser automatically.")
 		.option("--skip-shutdown-cleanup", "Do not move sessions to done or delete task worktrees on shutdown.")
+		.option(
+			"--shutdown-timeout <ms>",
+			`How long Ctrl+C cleanup may run before a forced exit (default: ${DEFAULT_SHUTDOWN_TIMEOUT_MS}).`,
+			parseCliShutdownTimeoutValue,
+		)
 		.option("--https", "Enable HTTPS. Requires both --cert and --key.")
 		.option("--cert <path>", "Path to a TLS certificate PEM file (implies HTTPS).")
 		.option("--key <path>", "Path to a TLS private key PEM file (implies HTTPS).")
@@ -724,6 +742,7 @@ function createProgram(invocationArgs: string[]): Command {
 				port: options.port ?? null,
 				noOpen: options.open === false,
 				skipShutdownCleanup: options.skipShutdownCleanup === true,
+				shutdownTimeoutMs: options.shutdownTimeout ?? null,
 				https: options.https === true,
 				cert: options.cert ?? null,
 				key: options.key ?? null,

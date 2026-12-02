@@ -107,6 +107,65 @@ describe("installGracefulShutdownHandlers", () => {
 		expect(exit).not.toHaveBeenCalled();
 	});
 
+	it("force-exits with a failure code when cleanup outlives the timeout", () => {
+		vi.useFakeTimers();
+
+		const processDouble = createProcessDouble();
+		const exit = vi.fn();
+		const onTimeout = vi.fn();
+		const deferred = createDeferredPromise();
+
+		installGracefulShutdownHandlers({
+			process: processDouble,
+			delayMs: 120_000,
+			exit,
+			onTimeout,
+			onShutdown: async () => {
+				await deferred.promise;
+			},
+		});
+
+		processDouble.emitSignal("SIGINT");
+		vi.advanceTimersByTime(119_999);
+		expect(onTimeout).not.toHaveBeenCalled();
+		expect(exit).not.toHaveBeenCalled();
+
+		vi.advanceTimersByTime(1);
+		expect(onTimeout).toHaveBeenCalledWith(120_000);
+		expect(exit).toHaveBeenCalledTimes(1);
+		expect(exit).toHaveBeenCalledWith(1);
+
+		deferred.resolve();
+	});
+
+	it("cancels the timeout when cleanup finishes in time", async () => {
+		vi.useFakeTimers();
+
+		const processDouble = createProcessDouble();
+		const exit = vi.fn();
+		const onTimeout = vi.fn();
+
+		installGracefulShutdownHandlers({
+			process: processDouble,
+			delayMs: 120_000,
+			exit,
+			onTimeout,
+			onShutdown: async () => {},
+		});
+
+		processDouble.emitSignal("SIGINT");
+		await Promise.resolve();
+		await Promise.resolve();
+
+		expect(exit).toHaveBeenCalledTimes(1);
+		expect(exit).toHaveBeenCalledWith(130);
+
+		vi.advanceTimersByTime(120_000);
+
+		expect(onTimeout).not.toHaveBeenCalled();
+		expect(exit).toHaveBeenCalledTimes(1);
+	});
+
 	it("still force-exits on a later second Ctrl+C", () => {
 		vi.useFakeTimers();
 
