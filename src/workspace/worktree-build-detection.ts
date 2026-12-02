@@ -68,10 +68,6 @@ function packageDependsOnNext(packageJson: PackageJsonShape): boolean {
 	return false;
 }
 
-function packageLooksLikeNextApp(packageJson: PackageJsonShape): boolean {
-	return packageDependsOnNext(packageJson);
-}
-
 async function readPackageJson(packageDir: string): Promise<PackageJsonShape | null> {
 	try {
 		const packageJsonContent = await readFile(join(packageDir, "package.json"), "utf8");
@@ -106,7 +102,7 @@ async function packageDirectoryUsesTurbopack(packageDir: string): Promise<boolea
 		return true;
 	}
 
-	const hasNextAppHints = packageLooksLikeNextApp(packageJson);
+	const hasNextAppHints = packageDependsOnNext(packageJson);
 	if (hasNextAppHints) {
 		return true;
 	}
@@ -149,19 +145,27 @@ function getNodeModulesPathForPackageDir(repoPath: string, packageDir: string): 
 		: NODE_MODULES_RELATIVE_PATH;
 }
 
-export async function listTurbopackNodeModulesSymlinkSkipPaths(repoPath: string): Promise<string[]> {
-	const skipPaths = new Set<string>();
+/**
+ * Dependency directories that must be cloned into the task worktree instead of
+ * symlinked.
+ *
+ * Turbopack (and Next.js apps in general) resolve modules through real paths, so
+ * a symlinked `node_modules` breaks their builds. These paths are cloned rather
+ * than skipped so the task worktree still has working dependencies.
+ */
+export async function listNodeModulesCloneRequiredPaths(repoPath: string): Promise<string[]> {
+	const cloneRequiredPaths = new Set<string>();
 
 	if (await packageDirectoryUsesTurbopack(repoPath)) {
-		skipPaths.add(NODE_MODULES_RELATIVE_PATH);
+		cloneRequiredPaths.add(NODE_MODULES_RELATIVE_PATH);
 	}
 
 	const nestedPackageDirs = await collectNestedPackageDirs(repoPath);
 	for (const packageDir of nestedPackageDirs) {
 		if (await packageDirectoryUsesTurbopack(packageDir)) {
-			skipPaths.add(getNodeModulesPathForPackageDir(repoPath, packageDir));
+			cloneRequiredPaths.add(getNodeModulesPathForPackageDir(repoPath, packageDir));
 		}
 	}
 
-	return Array.from(skipPaths).sort();
+	return Array.from(cloneRequiredPaths).sort();
 }

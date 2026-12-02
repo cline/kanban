@@ -156,6 +156,56 @@ Remove the global link:
 npm run unlink
 ```
 
+## Task worktree provisioning
+
+Every task gets its own worktree under `~/.cline/worktrees/<taskId>/<repo>`. Provisioning happens in
+`src/workspace/worktree-dependency-mirror.ts` and follows one rule per path class:
+
+| Path class | Examples | Policy |
+| --- | --- | --- |
+| Dependency directory | `node_modules`, `.venv`, `vendor`, `Pods`, `.yarn` | shared symlink from the base checkout, or a clone when a symlink breaks the tool |
+| Build output | `.next`, `dist`, `build`, `target`, `coverage`, `.turbo` | never shared; left per-worktree so parallel tasks cannot corrupt each other |
+| Ignored file | `.env`, `.husky/_` | symlinked as-is |
+
+Ignored paths are discovered from the base checkout with both
+`git ls-files --others --ignored --exclude-per-directory=.gitignore` and
+`--exclude-standard`. The second pass is required because the first one ignores
+`core.excludesFile` (a global gitignore) and `.git/info/exclude`, which is where
+many developers ignore `node_modules`.
+
+When a symlink cannot be created (Windows privileges, exotic filesystems) the
+materializer falls back to a reflink clone, then a hardlink clone, then a bounded
+copy, and finally reports the path instead of dropping it silently. Reported
+problems are returned as the worktree ensure `warning` (shown as a toast in the
+UI) and logged through `reportRuntimeWarning` in `src/core/runtime-logger.ts`.
+
+Next.js and Turbopack resolve modules through real paths, so their
+`node_modules` is cloned rather than symlinked. Detection lives in
+`src/workspace/worktree-build-detection.ts`.
+
+### Per-project worktree setup command
+
+Projects that need a real install (fresh clone with no `node_modules`, Turbopack
+apps, Python or Rust repositories) can configure a setup command in
+**Settings → Project → Worktree setup**, which is stored in
+`<repo>/.cline/kanban/config.json`:
+
+```json
+{
+  "worktreeSetupCommand": { "command": "npm ci", "timeoutMs": 600000 }
+}
+```
+
+The command runs inside a newly created task worktree before the agent starts,
+with a timeout (ten minutes by default). While a setup command is configured,
+dependency directories from the base checkout are not shared, because an install
+would otherwise mutate the base checkout.
+
+`src/workspace/worktree-setup-command.ts` also detects a suggestion from
+lockfiles (`pnpm-lock.yaml`, `package-lock.json`, `uv.lock`, `Cargo.toml`,
+`go.sum`, `Gemfile`, ...) for the warning shown when the base checkout has no
+dependencies to share.
+
 ## Scripts
 
 - `npm run build`: build runtime and bundled web UI into `dist`

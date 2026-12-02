@@ -3,10 +3,10 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { listTurbopackNodeModulesSymlinkSkipPaths } from "../../src/workspace/task-worktree-turbopack";
+import { listNodeModulesCloneRequiredPaths } from "../../src/workspace/worktree-build-detection";
 import { createTempDir } from "../utilities/temp-dir";
 
-describe("listTurbopackNodeModulesSymlinkSkipPaths", () => {
+describe("listNodeModulesCloneRequiredPaths", () => {
 	it("skips root node_modules for root Turbopack scripts", async () => {
 		const { path: sandboxRoot, cleanup } = createTempDir("kanban-turbopack-detect-root-script-");
 		try {
@@ -18,7 +18,7 @@ describe("listTurbopackNodeModulesSymlinkSkipPaths", () => {
 				"utf8",
 			);
 
-			await expect(listTurbopackNodeModulesSymlinkSkipPaths(repoPath)).resolves.toEqual(["node_modules"]);
+			await expect(listNodeModulesCloneRequiredPaths(repoPath)).resolves.toEqual(["node_modules"]);
 		} finally {
 			cleanup();
 		}
@@ -35,7 +35,7 @@ describe("listTurbopackNodeModulesSymlinkSkipPaths", () => {
 				"utf8",
 			);
 
-			await expect(listTurbopackNodeModulesSymlinkSkipPaths(repoPath)).resolves.toEqual(["node_modules"]);
+			await expect(listNodeModulesCloneRequiredPaths(repoPath)).resolves.toEqual(["node_modules"]);
 		} finally {
 			cleanup();
 		}
@@ -54,7 +54,7 @@ describe("listTurbopackNodeModulesSymlinkSkipPaths", () => {
 				"utf8",
 			);
 
-			await expect(listTurbopackNodeModulesSymlinkSkipPaths(repoPath)).resolves.toEqual(["apps/web/node_modules"]);
+			await expect(listNodeModulesCloneRequiredPaths(repoPath)).resolves.toEqual(["apps/web/node_modules"]);
 		} finally {
 			cleanup();
 		}
@@ -67,7 +67,7 @@ describe("listTurbopackNodeModulesSymlinkSkipPaths", () => {
 			mkdirSync(repoPath, { recursive: true });
 			writeFileSync(join(repoPath, "package.json"), '{\n  "scripts": {\n    "dev": "next dev"\n  }\n}\n', "utf8");
 
-			await expect(listTurbopackNodeModulesSymlinkSkipPaths(repoPath)).resolves.toEqual([]);
+			await expect(listNodeModulesCloneRequiredPaths(repoPath)).resolves.toEqual([]);
 		} finally {
 			cleanup();
 		}
@@ -81,7 +81,7 @@ describe("listTurbopackNodeModulesSymlinkSkipPaths", () => {
 			writeFileSync(join(repoPath, "package.json"), '{\n  "scripts": {\n    "dev": "next dev"\n  }\n}\n', "utf8");
 			writeFileSync(join(repoPath, "next.config.js"), "export default { turbopack: {} };\n", "utf8");
 
-			await expect(listTurbopackNodeModulesSymlinkSkipPaths(repoPath)).resolves.toEqual(["node_modules"]);
+			await expect(listNodeModulesCloneRequiredPaths(repoPath)).resolves.toEqual(["node_modules"]);
 		} finally {
 			cleanup();
 		}
@@ -100,7 +100,7 @@ describe("listTurbopackNodeModulesSymlinkSkipPaths", () => {
 				"utf8",
 			);
 
-			await expect(listTurbopackNodeModulesSymlinkSkipPaths(repoPath)).resolves.toEqual(["apps/web/node_modules"]);
+			await expect(listNodeModulesCloneRequiredPaths(repoPath)).resolves.toEqual(["apps/web/node_modules"]);
 		} finally {
 			cleanup();
 		}
@@ -120,7 +120,7 @@ describe("listTurbopackNodeModulesSymlinkSkipPaths", () => {
 			);
 			writeFileSync(join(appPath, "next.config.ts"), "export default { turbopack: {} };\n", "utf8");
 
-			await expect(listTurbopackNodeModulesSymlinkSkipPaths(repoPath)).resolves.toEqual(["apps/web/node_modules"]);
+			await expect(listNodeModulesCloneRequiredPaths(repoPath)).resolves.toEqual(["apps/web/node_modules"]);
 		} finally {
 			cleanup();
 		}
@@ -139,7 +139,7 @@ describe("listTurbopackNodeModulesSymlinkSkipPaths", () => {
 				"utf8",
 			);
 
-			await expect(listTurbopackNodeModulesSymlinkSkipPaths(repoPath)).resolves.toEqual([]);
+			await expect(listNodeModulesCloneRequiredPaths(repoPath)).resolves.toEqual([]);
 		} finally {
 			cleanup();
 		}
@@ -152,7 +152,7 @@ describe("listTurbopackNodeModulesSymlinkSkipPaths", () => {
 			mkdirSync(repoPath, { recursive: true });
 			writeFileSync(join(repoPath, "package.json"), '{\n  "scripts": {\n    "dev": "vite dev"\n  }\n}\n', "utf8");
 
-			await expect(listTurbopackNodeModulesSymlinkSkipPaths(repoPath)).resolves.toEqual([]);
+			await expect(listNodeModulesCloneRequiredPaths(repoPath)).resolves.toEqual([]);
 		} finally {
 			cleanup();
 		}

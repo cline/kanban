@@ -147,6 +147,45 @@ describe.sequential("task-worktree integration", () => {
 		});
 	});
 
+	it("mirrors dependencies ignored only by a global excludes file", async () => {
+		await withTemporaryHome(async () => {
+			const { path: sandboxRoot, cleanup } = createTempDir("kanban-task-worktree-global-ignore-");
+			try {
+				const repoPath = join(sandboxRoot, "repo");
+				const globalExcludesPath = join(sandboxRoot, "global-ignore");
+				mkdirSync(repoPath, { recursive: true });
+
+				runGit(repoPath, ["init"]);
+				runGit(repoPath, ["config", "user.name", "Kanban Test"]);
+				runGit(repoPath, ["config", "user.email", "kanban-test@example.com"]);
+				writeFileSync(globalExcludesPath, "node_modules/\n", "utf8");
+				runGit(repoPath, ["config", "core.excludesFile", globalExcludesPath]);
+
+				writeFileSync(join(repoPath, "README.md"), "hello\n", "utf8");
+				mkdirSync(join(repoPath, "node_modules"), { recursive: true });
+				writeFileSync(join(repoPath, "node_modules", "package.json"), '{\n  "name": "fixture"\n}\n', "utf8");
+
+				runGit(repoPath, ["add", "README.md"]);
+				runGit(repoPath, ["commit", "-m", "init"]);
+
+				const ensured = await ensureTaskWorktreeIfDoesntExist({
+					cwd: repoPath,
+					taskId: "task-global-ignore",
+					baseRef: "HEAD",
+				});
+				expect(ensured.ok).toBe(true);
+				if (!ensured.ok || !ensured.path) {
+					throw new Error("Task worktree was not created");
+				}
+
+				expectMirroredPathBehavior(join(ensured.path, "node_modules"));
+				expect(runGit(ensured.path, ["status", "--porcelain", "--", "node_modules"])).toBe("");
+			} finally {
+				cleanup();
+			}
+		});
+	});
+
 	it("keeps symlinked directory-only ignored paths ignored in task worktrees", async () => {
 		await withTemporaryHome(async () => {
 			const { path: sandboxRoot, cleanup } = createTempDir("kanban-task-worktree-root-ignore-");
@@ -180,13 +219,11 @@ describe.sequential("task-worktree integration", () => {
 
 				const nextPath = join(ensured.path, ".next");
 				const nodeModulesPath = join(ensured.path, "node_modules");
-				expectMirroredPathBehavior(nextPath);
+				// Build outputs stay per-worktree so parallel tasks cannot corrupt each other.
+				expect(existsSync(nextPath)).toBe(false);
 				expectMirroredPathBehavior(nodeModulesPath);
 				expect(runGit(ensured.path, ["status", "--porcelain", "--", ".next"])).toBe("");
 				expect(runGit(ensured.path, ["status", "--porcelain", "--", "node_modules"])).toBe("");
-				if (existsSync(nextPath)) {
-					expect(runGit(ensured.path, ["check-ignore", "-v", ".next"])).toContain("info/exclude");
-				}
 				if (existsSync(nodeModulesPath)) {
 					expect(runGit(ensured.path, ["check-ignore", "-v", "node_modules"])).toContain("info/exclude");
 				}
@@ -234,8 +271,11 @@ describe.sequential("task-worktree integration", () => {
 
 				const nextPath = join(ensured.path, ".next");
 				const nodeModulesPath = join(ensured.path, "node_modules");
-				expectMirroredPathBehavior(nextPath);
-				expect(existsSync(nodeModulesPath)).toBe(false);
+				// Turbopack cannot resolve a symlinked node_modules, so it is cloned instead.
+				expect(existsSync(nextPath)).toBe(false);
+				expect(existsSync(nodeModulesPath)).toBe(true);
+				expect(lstatSync(nodeModulesPath).isSymbolicLink()).toBe(false);
+				expect(readFileSync(join(nodeModulesPath, "package.json"), "utf8")).toContain("fixture");
 				expect(runGit(ensured.path, ["status", "--porcelain", "--", ".next"])).toBe("");
 				expect(runGit(ensured.path, ["status", "--porcelain", "--", "node_modules"])).toBe("");
 			} finally {
@@ -285,7 +325,10 @@ describe.sequential("task-worktree integration", () => {
 				const rootNodeModulesPath = join(ensured.path, "node_modules");
 				const appNodeModulesPath = join(ensured.path, "apps", "web", "node_modules");
 				expectMirroredPathBehavior(rootNodeModulesPath);
-				expect(existsSync(appNodeModulesPath)).toBe(false);
+				// Only the Turbopack app's dependency directory is cloned.
+				expect(existsSync(appNodeModulesPath)).toBe(true);
+				expect(lstatSync(appNodeModulesPath).isSymbolicLink()).toBe(false);
+				expect(readFileSync(join(appNodeModulesPath, "package.json"), "utf8")).toContain("app-fixture");
 				expect(runGit(ensured.path, ["status", "--porcelain", "--", "node_modules"])).toBe("");
 				expect(runGit(ensured.path, ["status", "--porcelain", "--", "apps/web/node_modules"])).toBe("");
 				if (existsSync(rootNodeModulesPath)) {

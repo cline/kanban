@@ -543,6 +543,35 @@ export const runtimeWorktreeEnsureRequestSchema = z.object({
 });
 export type RuntimeWorktreeEnsureRequest = z.infer<typeof runtimeWorktreeEnsureRequestSchema>;
 
+export const runtimeWorktreeMaterializationMethodSchema = z.enum(["symlink", "reflink-copy", "hardlink-copy", "copy"]);
+export type RuntimeWorktreeMaterializationMethod = z.infer<typeof runtimeWorktreeMaterializationMethodSchema>;
+
+export const runtimeWorktreeMirroringSummarySchema = z.object({
+	mirrored: z.array(
+		z.object({
+			path: z.string(),
+			method: runtimeWorktreeMaterializationMethodSchema,
+		}),
+	),
+	skipped: z.array(
+		z.object({
+			path: z.string(),
+			reason: z.string(),
+		}),
+	),
+});
+export type RuntimeWorktreeMirroringSummary = z.infer<typeof runtimeWorktreeMirroringSummarySchema>;
+
+export const runtimeWorktreeSetupStatusSchema = z.enum(["running", "succeeded", "failed"]);
+export type RuntimeWorktreeSetupStatus = z.infer<typeof runtimeWorktreeSetupStatusSchema>;
+
+export const runtimeWorktreeSetupSummarySchema = z.object({
+	command: z.string(),
+	status: runtimeWorktreeSetupStatusSchema,
+	output: z.string().optional(),
+});
+export type RuntimeWorktreeSetupSummary = z.infer<typeof runtimeWorktreeSetupSummarySchema>;
+
 export const runtimeWorktreeEnsureResponseSchema = z.union([
 	z.object({
 		ok: z.literal(true),
@@ -550,6 +579,8 @@ export const runtimeWorktreeEnsureResponseSchema = z.union([
 		baseRef: z.string(),
 		baseCommit: z.string(),
 		warning: z.string().optional(),
+		mirroring: runtimeWorktreeMirroringSummarySchema.optional(),
+		setup: runtimeWorktreeSetupSummarySchema.optional(),
 		error: z.string().optional(),
 	}),
 	z.object({
@@ -597,6 +628,16 @@ export const runtimeProjectShortcutSchema = z.object({
 	icon: z.string().optional(),
 });
 export type RuntimeProjectShortcut = z.infer<typeof runtimeProjectShortcutSchema>;
+
+/**
+ * Project-level command run inside a freshly created task worktree to provision
+ * dependencies that cannot be shared from the base checkout.
+ */
+export const runtimeWorktreeSetupCommandSchema = z.object({
+	command: z.string(),
+	timeoutMs: z.number().int().positive().optional(),
+});
+export type RuntimeWorktreeSetupCommand = z.infer<typeof runtimeWorktreeSetupCommandSchema>;
 
 export const runtimeClineOauthProviderSchema = z.enum(["cline", "oca", "openai-codex"]);
 export type RuntimeClineOauthProvider = z.infer<typeof runtimeClineOauthProviderSchema>;
@@ -950,6 +991,7 @@ export const runtimeConfigResponseSchema = z.object({
 	detectedCommands: z.array(z.string()),
 	agents: z.array(runtimeAgentDefinitionSchema),
 	shortcuts: z.array(runtimeProjectShortcutSchema),
+	worktreeSetupCommand: runtimeWorktreeSetupCommandSchema.nullable(),
 	clineProviderSettings: runtimeClineProviderSettingsSchema,
 	commitPromptTemplate: z.string(),
 	openPrPromptTemplate: z.string(),
@@ -963,6 +1005,7 @@ export const runtimeConfigSaveRequestSchema = z.object({
 	selectedShortcutLabel: z.string().nullable().optional(),
 	agentAutonomousModeEnabled: z.boolean().optional(),
 	shortcuts: z.array(runtimeProjectShortcutSchema).optional(),
+	worktreeSetupCommand: runtimeWorktreeSetupCommandSchema.nullable().optional(),
 	readyForReviewNotificationsEnabled: z.boolean().optional(),
 	commitPromptTemplate: z.string().optional(),
 	openPrPromptTemplate: z.string().optional(),

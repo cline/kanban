@@ -4,7 +4,7 @@
 import type { Dispatch, SetStateAction } from "react";
 import { useCallback } from "react";
 
-import { notifyError } from "@/components/app-toaster";
+import { notifyError, showAppToast } from "@/components/app-toaster";
 import { selectNewestTaskSessionSummary } from "@/hooks/home-sidebar-agent-panel-session-summary";
 import { type ClineChatActionResult, useClineChatRuntimeActions } from "@/hooks/use-cline-chat-runtime-actions";
 import { estimateTaskSessionGeometry } from "@/runtime/task-session-geometry";
@@ -134,6 +134,11 @@ export function useTaskSessions({ currentProjectId, setSessions }: UseTaskSessio
 						ok: false,
 						message: payload.error ?? "Worktree setup failed.",
 					};
+				}
+				if (payload.warning) {
+					// Provisioning problems are invisible inside the worktree otherwise;
+					// the agent would only hit them on the first build.
+					showAppToast({ intent: "warning", icon: "warning-sign", message: payload.warning, timeout: 10_000 });
 				}
 				return { ok: true, response: payload };
 			} catch (error) {
