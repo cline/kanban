@@ -11,6 +11,7 @@ import { registerHooksCommand } from "./commands/hooks";
 import { registerTaskCommand } from "./commands/task";
 import { loadGlobalRuntimeConfig, loadRuntimeConfig } from "./config/runtime-config";
 import type { RuntimeCommandRunResponse } from "./core/api-contract";
+import { configureHttpProxyFromEnv } from "./core/env-http-proxy";
 import { createGitProcessEnv } from "./core/git-process-env";
 import {
 	installGracefulShutdownHandlers,
@@ -737,6 +738,7 @@ function createProgram(invocationArgs: string[]): Command {
 }
 
 async function run(): Promise<void> {
+	configureHttpProxyFromEnv();
 	const argv = process.argv.slice(2);
 	const program = createProgram(argv);
 	await program.parseAsync(argv, { from: "user" });
