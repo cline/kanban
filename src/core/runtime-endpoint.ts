@@ -144,7 +144,7 @@ export function getRuntimeFetch(): Promise<typeof globalThis.fetch> {
 				},
 			});
 			baseFetch = ((url: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
-				globalThis.fetch(url, { ...init, dispatcher } as RequestInit)) as typeof globalThis.fetch;
+				globalThis.fetch(url, { ...init, dispatcher } as unknown as RequestInit)) as typeof globalThis.fetch;
 		}
 
 		// Wrap the base fetch to inject the internal CLI auth bearer token
