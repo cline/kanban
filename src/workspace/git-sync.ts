@@ -100,20 +100,23 @@ async function buildPathFingerprints(repoRoot: string, paths: string[]): Promise
 }
 
 function parseStatusPath(line: string): string | null {
-	const trimmed = line.trim();
-	if (!trimmed) {
-		return null;
+	// Ordinary, renamed, and unmerged records have different fixed metadata fields.
+	const fieldCount = line.startsWith("1 ") ? 8 : line.startsWith("2 ") ? 9 : 10;
+	let pathStart = 0;
+	for (let i = 0; i < fieldCount; i++) {
+		const separator = line.indexOf(" ", pathStart);
+		if (separator === -1) {
+			return null;
+		}
+		pathStart = separator + 1;
 	}
-	const parts = trimmed.split("\t");
-	const metadata = parts[0]?.trim() ?? "";
-	const tokens = metadata.split(/\s+/);
-	return tokens[tokens.length - 1] ?? null;
+	return line.slice(pathStart);
 }
 
 export async function probeGitWorkspaceState(cwd: string): Promise<GitWorkspaceProbe> {
 	const repoRoot = await resolveRepoRoot(cwd);
 	const [statusResult, headCommitResult] = await Promise.all([
-		runGit(repoRoot, ["status", "--porcelain=v2", "--branch", "--untracked-files=all"]),
+		runGit(repoRoot, ["status", "--porcelain=v2", "--branch", "--untracked-files=all"], { trimStdout: false }),
 		runGit(repoRoot, ["rev-parse", "--verify", "HEAD"]),
 	]);
 
@@ -129,8 +132,7 @@ export async function probeGitWorkspaceState(cwd: string): Promise<GitWorkspaceP
 	const untrackedPaths: string[] = [];
 	let changedFiles = 0;
 
-	for (const rawLine of statusResult.stdout.split("\n")) {
-		const line = rawLine.trim();
+	for (const line of statusResult.stdout.split(/\r?\n/)) {
 		if (!line) {
 			continue;
 		}
@@ -160,14 +162,13 @@ export async function probeGitWorkspaceState(cwd: string): Promise<GitWorkspaceP
 			continue;
 		}
 		if (line.startsWith("1 ") || line.startsWith("2 ") || line.startsWith("u ")) {
-			const path = parseStatusPath(line);
+			const [trackedChange = "", previousPath] = line.split("\t");
+			const path = parseStatusPath(trackedChange);
 			if (!path) {
 				continue;
 			}
 			changedFiles += 1;
 			fingerprintPaths.push(path);
-			const renameParts = line.split("\t");
-			const previousPath = renameParts[1]?.trim();
 			if (previousPath) {
 				fingerprintPaths.push(previousPath);
 			}
@@ -193,7 +194,7 @@ export async function probeGitWorkspaceState(cwd: string): Promise<GitWorkspaceP
 			upstreamBranch ?? "no-upstream",
 			String(aheadCount),
 			String(behindCount),
-			statusResult.stdout,
+			statusResult.stdout.trim(),
 			buildFingerprintToken(fingerprints),
 		].join("\n--\n"),
 	};

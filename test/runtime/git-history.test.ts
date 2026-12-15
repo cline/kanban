@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { getCommitDiff, getGitLog, getGitRefs } from "../../src/workspace/git-history";
-import { discardGitChanges, getGitSyncSummary } from "../../src/workspace/git-sync";
+import { discardGitChanges, getGitSyncSummary, probeGitWorkspaceState } from "../../src/workspace/git-sync";
 import { createGitTestEnv } from "../utilities/git-env";
 import { createTempDir } from "../utilities/temp-dir";
 
@@ -31,6 +31,26 @@ function commitAll(cwd: string, message: string): string {
 	runGit(cwd, ["add", "."]);
 	runGit(cwd, ["commit", "-qm", message]);
 	return runGit(cwd, ["rev-parse", "HEAD"]);
+}
+
+async function probeAfterRepeatedEdits(repoPath: string, relativePath: string, recordKind: "1" | "2" | "u") {
+	const path = join(repoPath, relativePath);
+	const statusArgs = ["status", "--porcelain=v2", "--untracked-files=all"];
+	writeFileSync(path, "first edit\n", "utf8");
+	const firstStatus = runGit(repoPath, statusArgs);
+	expect(firstStatus.startsWith(`${recordKind} `)).toBe(true);
+	const firstProbe = await probeGitWorkspaceState(repoPath);
+
+	const contents = "a second edit with a different size\n";
+	writeFileSync(path, contents, "utf8");
+	expect(runGit(repoPath, statusArgs)).toBe(firstStatus);
+	const secondProbe = await probeGitWorkspaceState(repoPath);
+
+	expect(firstProbe.changedFiles).toBe(1);
+	expect(secondProbe.changedFiles).toBe(1);
+	expect(secondProbe.stateToken).not.toBe(firstProbe.stateToken);
+	expect(secondProbe.stateToken).toContain(`${relativePath}\t${Buffer.byteLength(contents)}\t`);
+	return secondProbe;
 }
 
 describe.sequential("git history runtime", () => {
@@ -86,6 +106,60 @@ describe.sequential("git history runtime", () => {
 			});
 			expect(response.files[0]?.patch).toContain("rename from old.txt");
 			expect(response.files[0]?.patch).toContain("rename to new.txt");
+		} finally {
+			cleanup();
+		}
+	});
+
+	it("detects repeated edits to a tracked path with leading and repeated spaces", async () => {
+		const { path: repoPath, cleanup } = createTempDir("kanban-git-workspace-spaced-path-");
+		try {
+			initRepository(repoPath);
+			const relativePath = " my  file.txt";
+			writeFileSync(join(repoPath, relativePath), "base\n", "utf8");
+			commitAll(repoPath, "init");
+
+			await probeAfterRepeatedEdits(repoPath, relativePath, "1");
+		} finally {
+			cleanup();
+		}
+	});
+
+	it("fingerprints both paths for a staged rename with spaces and counts one change", async () => {
+		const { path: repoPath, cleanup } = createTempDir("kanban-git-workspace-spaced-rename-");
+		try {
+			initRepository(repoPath);
+			const previousPath = " old  file.txt";
+			const currentPath = " new  file.txt";
+			writeFileSync(join(repoPath, previousPath), "base\n", "utf8");
+			commitAll(repoPath, "init");
+			runGit(repoPath, ["mv", "--", previousPath, currentPath]);
+
+			const probe = await probeAfterRepeatedEdits(repoPath, currentPath, "2");
+			expect(probe.stateToken).toContain(`${previousPath}\tnull\tnull\tnull`);
+		} finally {
+			cleanup();
+		}
+	});
+
+	it("detects repeated edits to an unmerged path with spaces", async () => {
+		const { path: repoPath, cleanup } = createTempDir("kanban-git-workspace-spaced-conflict-");
+		try {
+			initRepository(repoPath);
+			const relativePath = " conflicted  file.txt";
+			const path = join(repoPath, relativePath);
+			writeFileSync(path, "base\n", "utf8");
+			commitAll(repoPath, "init");
+			const branch = runGit(repoPath, ["symbolic-ref", "--short", "HEAD"]);
+			runGit(repoPath, ["checkout", "-qb", "conflict"]);
+			writeFileSync(path, "theirs\n", "utf8");
+			commitAll(repoPath, "theirs");
+			runGit(repoPath, ["checkout", "-q", branch]);
+			writeFileSync(path, "ours\n", "utf8");
+			commitAll(repoPath, "ours");
+			expect(() => runGit(repoPath, ["merge", "conflict"])).toThrow();
+
+			await probeAfterRepeatedEdits(repoPath, relativePath, "u");
 		} finally {
 			cleanup();
 		}
