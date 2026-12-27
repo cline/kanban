@@ -653,6 +653,159 @@ describe("InMemoryClineSessionRuntime", () => {
 		expect(runtime.getTaskSessionId("task-1")).toBeNull();
 	});
 
+	it("keeps the live task binding and MCP tools after an interactive turn completes with ended reason completed", async () => {
+		let subscribedListener: ((event: unknown) => void) | null = null;
+		const disposeMcpBundle = vi.fn(async () => {});
+
+		const fakeHost = {
+			start: vi.fn(async (input: { config?: { sessionId?: string } }) => ({
+				sessionId: input.config?.sessionId ?? "session-1",
+				result: {},
+			})),
+			send: vi.fn(async () => ({})),
+			stop: vi.fn(async () => {}),
+			abort: vi.fn(async () => {}),
+			delete: vi.fn(async () => true),
+			dispose: vi.fn(async () => {}),
+			get: vi.fn(async () => undefined),
+			list: vi.fn(async () => []),
+			readMessages: vi.fn(async () => []),
+			subscribe: vi.fn((listener: (event: unknown) => void) => {
+				subscribedListener = listener;
+				return () => {};
+			}),
+		};
+
+		const onTaskEvent = vi.fn();
+		const runtime = createInMemoryClineSessionRuntime({
+			createSessionHost: async () => fakeHost,
+			createMcpRuntimeService: () => ({
+				createToolBundle: vi.fn(async () => ({
+					tools: [],
+					warnings: [],
+					dispose: disposeMcpBundle,
+				})),
+				getAuthStatuses: vi.fn(async () => []),
+				authorizeServer: vi.fn(),
+			}),
+			onTaskEvent,
+		});
+
+		await runtime.startTaskSession({
+			taskId: "__home_agent__:workspace-1:cline",
+			cwd: "/tmp/worktree",
+			prompt: "First message",
+			providerId: "anthropic",
+			modelId: "claude-sonnet-4-6",
+			systemPrompt: "You are a helpful coding assistant.",
+		});
+
+		const liveSessionId = runtime.getTaskSessionId("__home_agent__:workspace-1:cline");
+		expect(liveSessionId).toBeTruthy();
+
+		if (!subscribedListener) {
+			throw new Error("Expected runtime to subscribe to host events.");
+		}
+
+		(subscribedListener as (event: unknown) => void)({
+			type: "ended",
+			payload: {
+				sessionId: liveSessionId,
+				reason: "completed",
+				ts: Date.now(),
+			},
+		});
+
+		expect(onTaskEvent).toHaveBeenCalledWith(
+			"__home_agent__:workspace-1:cline",
+			expect.objectContaining({
+				type: "ended",
+			}),
+		);
+		expect(runtime.getTaskSessionId("__home_agent__:workspace-1:cline")).toBe(liveSessionId);
+		expect(disposeMcpBundle).not.toHaveBeenCalled();
+
+		await runtime.sendTaskSessionInput("__home_agent__:workspace-1:cline", "Second message");
+		expect(fakeHost.start).toHaveBeenCalledTimes(1);
+		expect(fakeHost.send).toHaveBeenLastCalledWith({
+			sessionId: liveSessionId,
+			prompt: "Second message",
+		});
+
+		await runtime.stopTaskSession("__home_agent__:workspace-1:cline");
+		expect(fakeHost.stop).toHaveBeenCalledWith(liveSessionId);
+		expect(runtime.getTaskSessionId("__home_agent__:workspace-1:cline")).toBeNull();
+		expect(disposeMcpBundle).toHaveBeenCalledTimes(1);
+	});
+
+	it.each(["error", "stopped", "disposed", "aborted", ""])(
+		"clears the live task binding when ended carries terminal reason %j",
+		async (reason) => {
+			let subscribedListener: ((event: unknown) => void) | null = null;
+			const disposeMcpBundle = vi.fn(async () => {});
+
+			const fakeHost = {
+				start: vi.fn(async (input: { config?: { sessionId?: string } }) => ({
+					sessionId: input.config?.sessionId ?? "session-1",
+					result: {},
+				})),
+				send: vi.fn(async () => ({})),
+				stop: vi.fn(async () => {}),
+				abort: vi.fn(async () => {}),
+				delete: vi.fn(async () => true),
+				dispose: vi.fn(async () => {}),
+				get: vi.fn(async () => undefined),
+				list: vi.fn(async () => []),
+				readMessages: vi.fn(async () => []),
+				subscribe: vi.fn((listener: (event: unknown) => void) => {
+					subscribedListener = listener;
+					return () => {};
+				}),
+			};
+
+			const runtime = createInMemoryClineSessionRuntime({
+				createSessionHost: async () => fakeHost,
+				createMcpRuntimeService: () => ({
+					createToolBundle: vi.fn(async () => ({
+						tools: [],
+						warnings: [],
+						dispose: disposeMcpBundle,
+					})),
+					getAuthStatuses: vi.fn(async () => []),
+					authorizeServer: vi.fn(),
+				}),
+			});
+
+			await runtime.startTaskSession({
+				taskId: "task-1",
+				cwd: "/tmp/worktree",
+				prompt: "Investigate startup",
+				providerId: "anthropic",
+				modelId: "claude-sonnet-4-6",
+				systemPrompt: "You are a helpful coding assistant.",
+			});
+
+			const liveSessionId = runtime.getTaskSessionId("task-1");
+			expect(liveSessionId).toBeTruthy();
+
+			if (!subscribedListener) {
+				throw new Error("Expected runtime to subscribe to host events.");
+			}
+
+			(subscribedListener as (event: unknown) => void)({
+				type: "ended",
+				payload: {
+					sessionId: liveSessionId,
+					reason,
+					ts: Date.now(),
+				},
+			});
+
+			expect(runtime.getTaskSessionId("task-1")).toBeNull();
+			expect(disposeMcpBundle).toHaveBeenCalledTimes(1);
+		},
+	);
+
 	it("clears the live task binding when stop fails and the session no longer exists", async () => {
 		const fakeHost = {
 			start: vi.fn(async (input: { config?: { sessionId?: string } }) => ({
