@@ -561,16 +561,29 @@ export class InMemoryClineSessionRuntime implements ClineSessionRuntime {
 		if (!taskId) {
 			return;
 		}
-		const eventRecord = event && typeof event === "object" ? (event as { type?: unknown }) : null;
-		const ended = eventRecord?.type === "ended";
 		if (this.onTaskEvent) {
 			this.onTaskEvent(taskId, event);
 		}
-		if (ended) {
+		if (shouldClearTaskSessionBindingOnEnded(event)) {
 			this.clearTaskSessionBinding(taskId, sessionId);
 			void this.releaseTaskMcpToolBundle(taskId);
 		}
 	}
+}
+
+function shouldClearTaskSessionBindingOnEnded(event: unknown): boolean {
+	const record = event && typeof event === "object" ? (event as { type?: unknown; payload?: unknown }) : null;
+	if (record?.type !== "ended") {
+		return false;
+	}
+	const payload =
+		record.payload && typeof record.payload === "object" ? (record.payload as { reason?: unknown }) : null;
+	const reason = typeof payload?.reason === "string" ? payload.reason.trim().toLowerCase() : "";
+	// In @clinebot/core, interactive sessions emit `ended` with reason "completed"
+	// at the end of each turn while keeping the live session open for follow-up sends.
+	// Clearing the binding here forces the next message to start a new session id and
+	// re-inject the entire persisted history.
+	return reason !== "completed";
 }
 
 export function createInMemoryClineSessionRuntime(

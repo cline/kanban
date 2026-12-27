@@ -8,6 +8,7 @@ import type {
 	StartClineSessionRuntimeRequest,
 	StartClineSessionRuntimeResult,
 } from "../../../src/cline-sdk/cline-session-runtime";
+import { createInMemoryClineSessionRuntime } from "../../../src/cline-sdk/cline-session-runtime";
 import { createSessionId } from "../../../src/cline-sdk/cline-session-state";
 import type { ClineTaskSessionService } from "../../../src/cline-sdk/cline-task-session-service";
 import { createInMemoryClineTaskSessionService } from "../../../src/cline-sdk/cline-task-session-service";
@@ -1841,5 +1842,87 @@ describe("InMemoryClineTaskSessionService", () => {
 			.filter((message) => message.role === "assistant")
 			.map((message) => message.content);
 		expect(assistantMessages).toEqual(["Done."]);
+	});
+
+	it("reuses the same SDK session for follow-up side-panel messages after ended reason completed", async () => {
+		let subscribedListener: ((event: unknown) => void) | null = null;
+		const startedSessionIds: string[] = [];
+		const sentSessionIds: string[] = [];
+		const readMessages = vi.fn(async () => [{ role: "user" as const, content: "msg 1" }]);
+		const listSessions = vi.fn(async () => []);
+		const fakeHost = {
+			start: vi.fn(async (input: { config?: { sessionId?: string } }) => {
+				const sessionId = input.config?.sessionId ?? "session-1";
+				startedSessionIds.push(sessionId);
+				return { sessionId, result: {} };
+			}),
+			send: vi.fn(async (input: { sessionId: string; prompt: string }) => {
+				sentSessionIds.push(input.sessionId);
+				subscribedListener?.({
+					type: "ended",
+					payload: {
+						sessionId: input.sessionId,
+						reason: "completed",
+						ts: Date.now(),
+					},
+				});
+				return { text: `reply:${input.prompt}` };
+			}),
+			stop: vi.fn(async () => {}),
+			abort: vi.fn(async () => {}),
+			delete: vi.fn(async () => true),
+			dispose: vi.fn(async () => {}),
+			get: vi.fn(async () => undefined),
+			list: listSessions,
+			readMessages,
+			subscribe: vi.fn((listener: (event: unknown) => void) => {
+				subscribedListener = listener;
+				return () => {};
+			}),
+		};
+		const runtimeSetup = createFakeRuntimeSetup();
+		const service = createInMemoryClineTaskSessionService({
+			createSessionRuntime: (options) =>
+				createInMemoryClineSessionRuntime({
+					...options,
+					createSessionHost: async () => fakeHost,
+					createMcpRuntimeService: () => ({
+						createToolBundle: vi.fn(async () => ({
+							tools: [],
+							warnings: [],
+							dispose: async () => {},
+						})),
+						getAuthStatuses: vi.fn(async () => []),
+						authorizeServer: vi.fn(),
+					}),
+				}),
+			createRuntimeSetup: async () => runtimeSetup.setup,
+		});
+		services.push(service);
+
+		const taskId = "__home_agent__:workspace-1:cline";
+		await service.startTaskSession({
+			taskId,
+			cwd: "/tmp/worktree",
+			prompt: "msg 1",
+		});
+		await vi.waitFor(() => {
+			expect(sentSessionIds).toHaveLength(1);
+		});
+
+		await service.sendTaskSessionInput(taskId, "msg 2");
+		await vi.waitFor(() => {
+			expect(sentSessionIds).toHaveLength(2);
+		});
+
+		await service.sendTaskSessionInput(taskId, "msg 3");
+		await vi.waitFor(() => {
+			expect(sentSessionIds).toHaveLength(3);
+		});
+
+		expect(startedSessionIds).toHaveLength(1);
+		expect(new Set(sentSessionIds)).toEqual(new Set(startedSessionIds));
+		expect(listSessions).not.toHaveBeenCalled();
+		expect(readMessages).not.toHaveBeenCalled();
 	});
 });
